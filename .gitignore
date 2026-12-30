@@ -1,0 +1,40 @@
+# Build products, fetched core, and test output
+/build/
+*.vpk
+*.velf
+*.elf
+*.o
+*.a
+*.core
+*.psp2dmp*
+
+# Local game data, BIOS images, saves and settings
+/disc/
+/data/
+*.bin
+*.cue
+*.iso
+*.chd
+*.img
+*.pbp
+*.zip
+*.7z
+*.rar
+*.mcd
+*.mcr
+*.srm
+*.sav
+*.state*
+*.raw
+*.log
+options.txt
+
+# Local configuration
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+/ux0/
+.DS_Store

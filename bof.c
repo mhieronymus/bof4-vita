@@ -1,0 +1,249 @@
+// SLUS-01324 and SLES-03552. Adapted from plaught-armor/bof4-recomp
+// port/src/qol/{encounter,rewards,speed,map_geometry}.odin (see README).
+#include "bof.h"
+#include <stdio.h>
+#include <string.h>
+
+const Option options[] = {
+    {"Display", {"4:3", "Widescreen", "Vita 960x544"}, {ORIGINAL,WIDE,VITA_FULL}, 3, VITA_FULL},
+    {"Fast forward", {"Off","2x","3x","4x"}, {1,2,3,4}, 4, 1},
+    {"Battle speed", {"1x","2x","3x","4x"}, {1,2,3,4}, 4, 0},
+    {"Random battles", {"Off","25%","50%","75%","100%"}, {0,1,2,3,4}, 5, 4},
+    {"EXP", {"1x","2x","3x","5x","10x"}, {1,2,3,5,10}, 5, 0},
+    {"Zenny", {"1x","2x","3x","5x","10x"}, {1,2,3,5,10}, 5, 0},
+    {"FPS counter", {"Off","On","Detailed"}, {0,1,2}, 3, 1},
+    {"Output FPS", {"Original","25","30","60"}, {0,25,30,60}, 4, 3},
+    {"Reduce wobble", {"Off","On"}, {0,1}, 2, 1},
+    {"Anti-aliasing", {"Off","On"}, {0,1}, 2, 1},
+};
+int selection[OPTION_COUNT];
+static int carry[2];
+static bool battle;
+static bool world;
+bool bof_cinematic;
+unsigned bof_economy;
+bool world_map(void) { return world; }
+static const Border borders[] = {{0,0}, {52,0}, {80,16}};
+Border border;
+
+// The European overlays use the same entry points but reference globals
+// 0x2800 earlier. The six projection checks in the executable moved by 0x2688.
+static unsigned data_shift, code_shift;
+bool select_disc(const char *serial) {
+    bool europe = !strcmp(serial, "SLES03552");
+    if (!europe && strcmp(serial, "SLUS01324")) return false;
+    data_shift = europe ? 0x2800 : 0;
+    code_shift = europe ? 0x2688 : 0;
+    return true;
+}
+
+int setting(int id) { return options[id].values[selection[id]]; }
+
+void defaults(void) {
+    for (int i = 0; i < OPTION_COUNT; i++) selection[i] = options[i].initial;
+    memset(carry, 0, sizeof carry);
+}
+
+bool load_options(const char *file) {
+    FILE *f = fopen(file, "rb");
+    if (!f) return false;
+    int values[OPTION_COUNT];
+    bool ok = true;
+    for (int i = 0; i < OPTION_COUNT; i++) {
+        int result = fscanf(f, "%2d", values+i);
+        if (i >= SHOW_FPS && result == EOF && feof(f)) {
+            values[i] = options[i].initial; // older settings
+            continue;
+        }
+        if (result != 1 || values[i] < 0 ||
+            values[i] >= options[i].count) { ok = false; break; }
+    }
+    fclose(f);
+    if (ok) memcpy(selection, values, sizeof values);
+    return ok;
+}
+
+bool save_options(const char *file) {
+    FILE *f = fopen(file, "wb");
+    if (!f) return false;
+    for (int i = 0; i < OPTION_COUNT; i++) fprintf(f, "%d\n", selection[i]);
+    bool ok = !ferror(f);
+    return fclose(f) == 0 && ok;
+}
+
+static unsigned read32(const uint8_t *ptr) {
+    uint32_t v;
+    memcpy(&v, ptr, sizeof v);
+    return v;
+}
+
+// These tags only live on the emulation thread. The game builds its
+// ordering table ahead of DMA, so accept projections up to four ticks old.
+// The worker receives a private copy with the extra bits in unused X bits.
+static uint16_t projections[384][512];
+static unsigned stamp, last_field;
+bool bof_track;
+
+void bof_project(int x, int y, unsigned fx, unsigned fy) {
+    if ((unsigned)(x+96) >= 512 || (unsigned)(y+64) >= 384) return;
+    projections[y+64][x+96] = (stamp<<2) | (fx >= 32768) | ((fy >= 32768)<<1);
+}
+
+bool bof_tag_polygon(uint32_t *cmd) {
+    unsigned op = cmd[0] >> 24;
+    if (!bof_track || (op & 0xe4) != 0x24) return false;
+    unsigned count = op & 8 ? 4 : 3, stride = op & 16 ? 3 : 2;
+    unsigned tags[4] = {0}, matched = 0;
+    for (unsigned i=0; i<count; i++) {
+        uint32_t xy = cmd[1+i*stride];
+        int x = (int16_t)xy + 96, y = (int16_t)(xy>>16) + 64;
+        // A tile straddling the edge can have a far corner outside the
+        // projection cache. Keep that corner at integer precision, but
+        // give its shared edge the same offsets as the adjacent tile.
+        if ((unsigned)x >= 512 || (unsigned)y >= 384) continue;
+        unsigned tag = projections[y][x];
+        if (stamp - (tag>>2) > 4) return false;
+        tags[i] = tag & 3;
+        matched++;
+    }
+    if (!matched) return false;
+    for (unsigned i=0; i<count; i++) {
+        uint32_t *xy = cmd+1+i*stride;
+        *xy = (*xy & ~0xf800u) | 0x1000u | (tags[i]<<14);
+    }
+    return true;
+}
+
+void follow_mode(uint8_t *ram) {
+    unsigned mode = read32(ram + GAME_MODE - data_shift) & 0xffff;
+    battle = mode == 5;
+    // Keep the framing through dialogue, camera turns and shop visits.
+    // Square changes the mode before fading the field to black. Retain
+    // its full viewport until SGAMEN replaces the GAME overlay.
+    bool fading = mode == 3 && read32(ram + MENU_SLOT) == 0x16;
+    // The party leader runs program 17 on world maps. MAP_ID can already
+    // refer to the destination while the map is still on the screen.
+    unsigned leader = ram[LEADER_ID - data_shift];
+    world = (mode == 2 || fading) && leader < 3 &&
+            ram[FIELD_OBJ - data_shift + leader*FIELD_OBJ_SIZE + 4] == 17;
+    // The crater event is letterboxed throughout. Skip the hidden ground
+    // tiles and side panels before rasterization, including the dragon.
+    unsigned field = read32(ram + FIELD_MAP - data_shift) & 0xffff;
+    bool event = mode == 4 && field != CRATER;
+    bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7;
+    bool track = setting(STEADY) && scene && !world;
+    stamp += (track != bof_track || last_field != field) ? 5 : 1;
+    if (stamp >= 16384 || stamp < 5) {
+        memset(projections,0,sizeof projections);
+        stamp = 5;
+    }
+    last_field = field;
+    bof_track = track;
+    Border next = borders[scene ? setting(VIEW) : ORIGINAL];
+    if (border.x != next.x || border.y != next.y) {
+#if defined(__vita__) || defined(BOF_TEST_WORKER)
+        extern void bof_wait_renderer(void);
+        bof_wait_renderer();
+#endif
+        border = next;
+    }
+}
+
+// The game masks 20 lines at each edge, but dialogue boxes can overlap
+// the inner four. Check the outer 16 lines (32 at 2x), on both edges.
+// The masks fade with the scene, so compare 16-bit pixels to the first
+// pixel of the top bar instead of requiring black.
+bool letterboxed(const void *src, unsigned w, unsigned h, size_t pitch) {
+    if (!((w == 848 && h == 480) || (w == 960 && h == 544))) return false;
+    const uint8_t *center = (const uint8_t *)src + (h-480)/2*pitch + (w-640);
+    if (memcmp(center, center+2, (640-1)*2)) return false;
+    for (unsigned y = 0; y < 32; y++)
+        if (memcmp(center + y*pitch, center, 640*2) ||
+            memcmp(center + (479-y)*pitch, center, 640*2)) return false;
+    return true;
+}
+
+// LAYER_SETUP copies the camera's two tile radii to scratchpad just
+// before calling one of these two routines (diamond or rectangular).
+bool tile_setup(uint32_t pc) {
+    pc += code_shift;
+    return pc == 0x80143654u || pc == 0x801437e4u;
+}
+
+void expand_tiles(uint8_t *scratch) {
+    if (!border.x || battle) return;
+    uint16_t radii[2];
+    memcpy(radii, scratch + 0x88, sizeof radii);
+    // Both map axes contribute to screen width as the camera rotates.
+    // Stay within the game's 64-row list. Leave disabled layers alone.
+    for (int i = 0; i < 2; i++) {
+        unsigned r = radii[i];
+        if (r && r < 31) {
+            r += (r * border.x + 159) / 160;
+            radii[i] = r > 31 ? 31 : r;
+        }
+    }
+    memcpy(scratch + 0x88, radii, sizeof radii);
+}
+
+int speed(bool forward) {
+    int normal = battle ? setting(BATTLE) : 1;
+    return forward && setting(FORWARD) > normal ? setting(FORWARD) : normal;
+}
+
+static void scale(uint8_t *ptr, int factor) {
+    if (factor == 1) return;
+    uint64_t value = (uint64_t)read32(ptr) * factor;
+    uint32_t total = value > 9999999 ? 9999999 : (uint32_t)value;
+    memcpy(ptr, &total, sizeof total);
+}
+
+// Called before the original function, including after an overlay swap.
+// True means return directly to the caller with v0 already filled in.
+bool game_hook(uint32_t pc, uint8_t *ram, uint32_t *regs) {
+    unsigned overlay = read32(ram + ENGINE_SLOT);
+    if (pc == BTLEND_INIT && overlay == 0x35 && ram[SCREEN_STATE-data_shift] == 4) {
+        scale(ram + EXP_TOTAL - data_shift, setting(EXP));
+        scale(ram + ZENNY_TOTAL - data_shift, setting(ZENNY));
+    }
+    if (pc == ENCOUNTER_CHECK && overlay == 15 && setting(ENCOUNTERS) != 4) {
+        unsigned obj = regs[4] & 0x1fffffff;
+        if (obj >= 0x200000 - 0x4d || ram[obj+1] != ram[LEADER_ID-data_shift] ||
+            ram[0x114870-data_shift] || (ram[0x1172ab-data_shift] & 0x20)) return false;
+        // Let the game roll its next budget and perform the area checks.
+        // Gate whole movement calls, separately for walking and running.
+        if (ram[STEPS_LEFT-data_shift] == 0xff) return false;
+        unsigned walking = ram[obj+0x4d] & 1;
+        int steps = carry[walking] + setting(ENCOUNTERS);
+        carry[walking] = steps % 4;
+        if (steps < 4) {
+            regs[2] = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Each corner tests (u16)(coord + 16) < size + 32. Expand both
+// constants together, retaining the packet budget and backface checks.
+// These ranges are generated from tools/patches.tsv by Make.
+uint32_t bounds_instruction(uint32_t pc, uint32_t word) {
+    static const unsigned tests[] = {
+        #include "bounds.inc"
+    };
+    pc += code_shift;
+    if (pc < tests[0] || pc >= tests[5]+0xe0) return word;
+    for (unsigned i = 0; i < 6; i++) {
+        unsigned offset = pc - tests[i];
+        if (offset >= 0xe0) continue;
+        bool y = offset % 0x38 >= 0x1c;
+        Border b = borders[setting(VIEW)];
+        unsigned extra = y ? b.y : b.x;
+        unsigned op = word >> 26, imm = word & 65535;
+        if (op == 9 && imm == 16) return word + extra; // addiu
+        if ((op == 10 || op == 11) && imm == (y ? 272 : 352))
+            return word + extra * 2; // slti/sltiu
+        break;
+    }
+    return word;
+}

@@ -1,0 +1,69 @@
+# Building and testing
+
+The Vita frontend is written in C. A normal build needs no disc dump,
+BIOS, desktop port checkout, or Odin toolchain.
+
+## Build the VPK
+
+Use Linux with Git, GNU Make, awk, sed, and the standard hard-float
+[VitaSDK](https://vitasdk.org/). Install the SDK's `sdl2` package
+(tested with SDL 2.32.8). From the root of this repository:
+
+```sh
+export VITASDK=/usr/local/vitasdk  # change if installed elsewhere
+make -j4
+```
+
+The first build fetches [PCSX-ReARMed at `e18c574`](https://github.com/libretro/pcsx_rearmed/tree/e18c57469424764a191275868fa292da5899cb42)
+and its `libpicofe` submodule, applies `pcsx.patch`, and builds the
+runtime. The output is `bof4.vpk`. See the [installation instructions](README.md#installation).
+
+`build/` is disposable. The patch step restores tracked files in
+`build/pcsx/`, so keep changes to the core in `pcsx.patch`. `make clean`
+removes the entire build directory and VPK. **Keep personal disc dumps,
+memory cards, and backups outside `build/`.**
+
+## Tests
+
+| Command | Requirements | Coverage |
+| --- | --- | --- |
+| `make test` | Host C compiler | Options migration, blend weights, projection tracking, audio buffering, region-specific gameplay hooks, and camera bounds |
+| `make test-gpu` | x86-64 Linux, SSSE3, host C compiler, Git | Patched GPU parser, both framebuffer pages, three views, half-pixel edges, fades, transition masks, and VRAM feedback |
+| `make test-arm` | VitaSDK, Zig 0.14.1, `qemu-arm` | NEON rendering, ARM recompiler calls, code invalidation, and initialization with reused memory |
+
+`test-gpu` fetches the pinned source on its first run. `test-arm` links
+the Vita core into a Linux ARM test executable with stand-ins for Vita
+thread, memory, cache, and file services. Use `ZIG=/path/to/zig` and
+`QEMU=/path/to/qemu-arm` to override the commands. Keep assertions enabled.
+
+For an optional 1,800-tick startup test using your own European disc:
+
+```sh
+make test-arm-disc CUE="/absolute/path/to/Breath of Fire IV.cue"
+```
+
+This selects New Game and checks that the first field loads with the GPU
+worker active. Test cards go to `build/arm-save/`. The ARM harness does
+not exercise SDL presentation or measure Vita speed.
+
+For hardware testing, back up your saves first. Check camera turns, a
+field exit, the world map, a battle and its reward totals, and a save/load
+cycle. Try changing output FPS during play and watch whether the detailed
+audio gap counter keeps increasing after normal speed resumes.
+
+## Source map
+
+- `main.c` runs the Vita frontend, controls, options screen, and SDL2
+  presentation. The same core thread owns the Vita VM allocation and ARM
+  recompiler across all speed and output settings.
+- `bof.c` and `bof.h` implement region-specific hooks, projection tracking,
+  viewport selection, and settings. `tools/patches.tsv` comes from
+  [bof4-recomp](https://github.com/plaught-armor/bof4-recomp/blob/8906ac0181269f2f9845b8f4d2cd9e44de643fc4/tools/patches.tsv).
+  Make extracts six camera check addresses into `build/bounds.inc`.
+- `pcsx.patch` changes CPU dispatch, GTE projection, GPU command handling,
+  the 2× NEON renderer, and display synchronization. It keeps the original
+  PlayStation framebuffer available to effects that sample earlier draws.
+- `audio.h` handles 44.1 kHz stereo buffering. `pacing.h` calculates output
+  deadlines and blending weights. Presentation can use two completed
+  pictures while the core writes a third.
+- `sce_sys/` contains the icon, splash, and LiveArea assets.

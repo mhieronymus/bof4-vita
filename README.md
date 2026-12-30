@@ -1,0 +1,172 @@
+# Breath of Fire IV for PS Vita
+
+![Gold dragon above the desert at sunset](sce_sys/pic0.png)
+
+**v0.9 · Experimental** · [Install](#installation) · [Controls](#controls) · [Build the VPK](BUILDING.md)
+
+Play *Breath of Fire IV* directly from the Vita home screen using your
+own European or US PlayStation disc dump. **A full playthrough is still
+pending.** The European game normally draws 25 frames per second at full
+speed. You can select 30 or 60 FPS output with frame blending.
+
+## Highlights
+
+- **Fill the Vita screen.** See more scenery at 960 × 544, or switch to
+  widescreen or the original 4:3 view. Movies keep their original framing.
+- **Set your own pace.** Hold the right stick to the right for fast forward.
+  Choose a separate battle speed up to 4×.
+- **Choose how often to fight.** Reduce random encounters or turn them off.
+  Adjust EXP and Zenny separately, up to 10× each.
+- **Tune the picture.** Reduce polygon wobble, smooth edges or keep sharp
+  pixels. Turn on the FPS counter to check game speed.
+
+Push the **right stick up** or press **Start + Select** to open Vita options.
+
+**You need a homebrew-enabled Vita and your own BIN/CUE dump.** This project
+includes no game disc, game assets, BIOS, or saves. The VPK includes the
+customized [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed)
+runtime. You do not need a separate emulator.
+
+## Compatibility
+
+| PlayStation release | Serial | Testing |
+| --- | --- | --- |
+| Europe (PAL) | `SLES-03552` | Tested on a physical Vita with the opening, North Desert, Crash, and Cliff scenes during development. |
+| USA (NTSC) | `SLUS-01324` | Region-specific hooks covered by automated tests. A full hardware run is still needed. |
+
+Other disc revisions and regions are unsupported. Testing covers early
+gameplay. **Back up your memory cards before updating.**
+
+## Installation
+
+1. Install `bof4.vpk` with VitaShell. To build the package yourself, see
+   [Building and testing](BUILDING.md). The title ID is `BOF400001`.
+2. Create `ux0:data/bof4/` and copy in the cue sheet and both raw 2352-byte
+   BIN tracks. Rename the cue sheet to `Breath of Fire IV.cue`. For example:
+
+   ```text
+   ux0:data/bof4/
+   ├── Breath of Fire IV.cue
+   ├── Breath of Fire IV (Europe) (Track 1).bin
+   └── Breath of Fire IV (Europe) (Track 2).bin
+   ```
+
+   The `FILE` entries inside the cue sheet must match the BIN filenames.
+   The built-in BIOS implementation works with the tested European dump.
+   You can also use your own `scph5502.bin` (Europe) or `scph5501.bin`
+   (USA) in the same folder.
+3. Launch **BoF IV**. If the disc fails to load, check the filenames, region,
+   and `ux0:data/bof4/boot.log`.
+
+Save through the game's normal save menu. The two European memory cards
+are `SLES-03552_1.mcd` and `SLES-03552_2.mcd` in the data folder. US cards
+use the `SLUS-01324` prefix. Copy both files somewhere safe with the game
+closed. `options.txt` stores the Vita settings separately.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| D-pad or left stick | Move |
+| Face buttons, Start, Select, L, R | Corresponding PlayStation controls |
+| Left / right half of the front touchscreen | L2 / R2 |
+| Right stick up or Start + Select | Pause and open Vita options |
+| Hold right stick right | Fast forward |
+| Up / down, left / right in options | Select a row, change its value |
+| Cross or Circle in options | Save settings and resume |
+| Triangle in options | Reset **all** settings to defaults |
+
+## Display and performance
+
+| Display mode | Output | Visible area in original game units |
+| --- | --- | --- |
+| 4:3 | 640 × 480 | 320 × 240, centered with side bars |
+| Widescreen | 848 × 480 | 424 × 240, adds 52 units per side |
+| **Vita (default)** | **960 × 544** | **480 × 272**, adds 80 per side and 16 above and below |
+
+Expanded views draw additional scenery. The UI stays centered, and movies
+and letterboxed scenes retain their original framing.
+
+- **Output FPS:** Original, 25, 30, or **60**. The higher settings blend
+  successive pictures when the source runs below the target. Game logic
+  and audio keep the disc's timing. Original displays each new picture
+  as it arrives and gives the quickest response.
+- **Reduce wobble** (on): restores half-pixel positions for textured
+  polygons that match recent 3D projections.
+- **Anti-aliasing** (on): averages two offset, bilinearly filtered samples
+  at 960 × 544. Scaled views use bilinear filtering. Turn it off for sharper
+  pixel art and text.
+- **FPS counter:** Off, On, or Detailed. With a fixed target, `GAME` counts
+  new source pictures and `OUT` counts presentations. The percentage
+  measures emulated time against real time. Detailed also shows queued
+  audio in milliseconds and `GAPS`, the number of audio buffer underruns
+  since launch.
+
+On the European disc, 50 emulated ticks usually produce 25 new gameplay
+pictures per second. **`25 GAME 60 OUT 100%` means full speed with blended
+output.** Static screens can show `0 GAME` while emulation continues.
+Existing settings survive updates; newly added settings use their defaults.
+
+## Gameplay options
+
+| Option | Choices | Default |
+| --- | --- | --- |
+| Fast forward | Off, 2×, 3×, 4× | 2× |
+| Battle speed | 1×, 2×, 3×, 4× | 1× |
+| Random battles | Off, 25%, 50%, 75%, 100% | 100% |
+| EXP and Zenny, independently | 1×, 2×, 3×, 5×, 10× | 1× |
+
+The higher active speed wins. Random battle settings change how often
+movement counts toward an encounter. The game still applies its own area
+checks and scripted battles. Reward multipliers apply before distribution
+on the victory screen, with totals capped at 9,999,999.
+
+## Known issues and limitations
+
+- **Scenery at the edges:** some camera angles expose dark corners, missing
+  geometry, or pop-in, especially in the desert. Try Widescreen or 4:3.
+  If you see thin seams between tiles, try switching off Reduce wobble.
+- **PS1 rendering artifacts:** the projection correction covers a subset of
+  polygons. Some wobble and texture warping remain. World maps and the
+  adaptive 1× view retain the original coordinate precision.
+- **Motion and sharpness:** frame blending can produce faint double images
+  and add up to one source frame of visual delay. Choose Original to avoid
+  blending. Anti-aliasing can soften sprites and dialogue text.
+- **Performance and audio:** the renderer can temporarily lower internal
+  resolution on the world map, during acceleration, and when audio runs
+  low. Occasional audio gaps are possible. A rising `GAPS` count during
+  sustained play is useful for diagnosing stutter. Acceleration mutes
+  audio, skips some draws, and may fall short of the requested speed.
+- **Test coverage:** The earlier 1.06 test build booted on hardware. The new AA
+  filter still needs extended gameplay testing. Later areas, battles,
+  reward balance, and a complete playthrough remain unverified.
+
+When reporting a problem, include the app version, disc serial, area,
+display settings, steps to reproduce it, and any relevant counter readings.
+Keep disc files, BIOS images, and private save data out of issue reports.
+
+## Origins and credits
+
+- [plaught-armor/bof4-recomp](https://github.com/plaught-armor/bof4-recomp/tree/8906ac0181269f2f9845b8f4d2cd9e44de643fc4)
+  provided the desktop project's reverse-engineering work, camera patch
+  locations, and gameplay hooks adapted for the Vita. Its desktop build
+  uses static recompilation to Odin. This project uses a separate C frontend
+  and runtime, with its own feature set.
+- [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed/tree/e18c57469424764a191275868fa292da5899cb42)
+  by notaz and contributors supplies the PlayStation emulation, ARM
+  recompiler, and NEON renderer. [pcsx.patch](pcsx.patch) contains the
+  Vita build's changes to that pinned revision.
+- [VitaSDK](https://vitasdk.org/) and [SDL2](https://github.com/libsdl-org/SDL/tree/SDL2)
+  provide the toolchain, display, and audio support.
+- OpenAI's **GPT-6.3 Astra** assisted with the Vita implementation,
+  rendering fixes, crash diagnosis, tests, and documentation.
+
+## License
+
+The Vita project is distributed under [GNU GPL v3](LICENSE). Upstream
+components retain their own copyright and license notices. The build
+includes the [PCSX-ReARMed license](https://github.com/libretro/pcsx_rearmed/blob/e18c57469424764a191275868fa292da5899cb42/COPYING)
+as `PCSX-COPYING` in the VPK.
+
+Breath of Fire IV © Capcom. This is an unofficial fan project with no
+affiliation with or endorsement from Capcom or Sony.
