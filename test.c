@@ -128,8 +128,14 @@ static void check_scenes(unsigned shift) {
         map[2] = 0;
     }
     map[0] = CLIFF & 255;
-    map[2] = 2;
     *flags = 0x48;
+    follow_mode(ram);
+    assert(border.x == 80 && !bof_track && prefer_native_rendering());
+    *mode = 5;
+    follow_mode(ram);
+    assert(border.x == 80 && bof_track && !prefer_native_rendering());
+    *mode = 2;
+    map[2] = 2;
     follow_mode(ram);
     assert(!border.x);
     *flags = 0;

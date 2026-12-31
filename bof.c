@@ -132,15 +132,18 @@ void follow_mode(uint8_t *ram) {
     world = (mode == 2 || fading) && program == 17;
     unsigned location = read32(ram + FIELD_MAP - data_shift);
     unsigned field = location & 0xffff, section = (location >> 16) & 255;
+    // The first Cliff section exhausts the audio buffer while scrolling
+    // past the bridges. Keep the expanded margins and reuse the VRAM center.
+    bool field_mode = mode == 2 || mode == 4;
+    bool fou_lu = field_mode && !section && (field == TOMB || field == WATERFALL);
+    heavy_field = fou_lu || (field_mode && !section && field == CLIFF);
     // The camp pan and Fou-Lu's entrance stay letterboxed through field
     // mode (2) and dialogue (4). The tomb script drops flag 0x08 when
     // Fou-Lu starts walking, while 0x40 and the scripted walk remain.
-    bool field_mode = mode == 2 || mode == 4;
-    heavy_field = field_mode && !section && (field == TOMB || field == WATERFALL);
     bool camp = field_mode && field == CLIFF && section >= 2 && section <= 4;
     unsigned flags = ram[FIELD_FLAGS - data_shift];
-    bool scripted = (heavy_field || camp) && (flags & 0x48) == 0x48;
-    if (heavy_field && field == TOMB && (flags & 0x40) && program == 2)
+    bool scripted = (fou_lu || camp) && (flags & 0x48) == 0x48;
+    if (fou_lu && field == TOMB && (flags & 0x40) && program == 2)
         scripted = true;
     // The crater event is letterboxed throughout, including the dragon.
     bool event = mode == 4 && field != CRATER;

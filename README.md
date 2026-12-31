@@ -32,7 +32,7 @@ runtime. You do not need a separate emulator.
 
 | PlayStation release | Serial | Testing |
 | --- | --- | --- |
-| Europe (PAL) | `SLES-03552` | Tested on a physical Vita with the opening, North Desert, Crash, and Cliff scenes during development. |
+| Europe (PAL) | `SLES-03552` | Tested on a physical Vita through early scenes including North Desert, Crash, Cliff, a battle transition and Fou-Lu’s introduction. |
 | USA (NTSC) | `SLUS-01324` | Region-specific hooks covered by automated tests. A full hardware run is still needed. |
 
 Other disc revisions and regions are unsupported. Testing covers early
@@ -139,17 +139,18 @@ on the victory screen, with totals capped at 9,999,999.
   and add up to one source frame of visual delay. Choose Original to avoid
   blending. Anti-aliasing can soften sprites and dialogue text.
 - **Performance and audio:** the renderer reuses the original PlayStation
-  image for the center of the world map and the first areas of Fou-Lu’s
-  tomb and waterfall. This can soften scenery and text. The same fallback
+  image for the center of the world map and the first sections of Cliff,
+  the tomb and the waterfall. This can soften scenery and text. The same fallback
   applies during acceleration and when audio runs low. Occasional audio
   gaps are possible. A rising `GAPS` count during
   sustained play is useful for diagnosing stutter. Acceleration mutes
   audio, skips some draws, and may fall short of the requested speed.
-- **Test coverage:** Earlier development builds booted on hardware. The
-  battle transition, Cliff night scene and Fou-Lu rendering changes have
-  been tested locally with the European disc. Vita performance and audio
-  in those scenes still need verification. Later areas, battles,
-  reward balance, and a complete playthrough remain unverified.
+- **Test coverage:** On a Vita with the European disc, the night tint
+  covered the cinematic image and the blue battle spiral filled the display
+  at 960 × 544. During Fou-Lu’s introduction, samples showed 99–100% speed
+  and 59–60 output FPS with no increase in `GAPS`. Audio gaps can still
+  occur on loading and entering battle. Later areas, reward balance and
+  a complete playthrough remain unverified.
 
 When reporting a problem, include the app version, disc serial, area,
 display settings, steps to reproduce it, and any relevant counter readings.

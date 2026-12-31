@@ -53,8 +53,10 @@ audio gap counter keeps increasing after normal speed resumes.
 
 For the early European scenes, check these points with Detailed FPS on:
 
-- Enter a battle on Cliff. The blue spiral should cover the full game
-  image, then the selected view should return with the battle UI centered.
+- Walk back and forth near the bridges in the first section of Cliff.
+  Compare `GAPS` after loading, while scrolling and when entering battle.
+  The blue spiral should cover the full game image, then the selected
+  view should return with the battle UI centered.
 - Watch the camera move from camp to the moon. Check for bright strips at
   the sides and for a horizontal break in the night tint.
 - Watch Fou-Lu’s entrance. Check speed and audio during the pan and flash,
