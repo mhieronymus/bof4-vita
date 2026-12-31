@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 VITASDK ?= /usr/local/vitasdk
 export VITASDK
 export PATH := $(VITASDK)/bin:$(PATH)
@@ -53,8 +54,8 @@ build/eboot.bin: build/bof4.elf
 build/param.sfo: Makefile | build
 	vita-mksfoex -s TITLE_ID=BOF400001 -s APP_VER=00.90 -s VERSION=00.90 "BoF IV" $@
 
-bof4.vpk: build/eboot.bin build/param.sfo LICENSE $(LIB) $(ART)
-	vita-pack-vpk -s build/param.sfo -b $< -a LICENSE=LICENSE \
+bof4.vpk: build/eboot.bin build/param.sfo LICENSE LICENSE-MIT $(LIB) $(ART)
+	vita-pack-vpk -s build/param.sfo -b $< -a LICENSE=LICENSE -a LICENSE-MIT=LICENSE-MIT \
 	    -a $(CORE)/COPYING=PCSX-COPYING $(foreach asset,$(ART),-a $(asset)=$(asset)) $@
 
 test: build/bounds.inc

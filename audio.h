@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 #ifndef BOF_AUDIO_H
 #define BOF_AUDIO_H
 #include <stdbool.h>

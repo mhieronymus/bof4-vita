@@ -163,8 +163,15 @@ Keep disc files, BIOS images, and private save data out of issue reports.
 
 ## License
 
-The Vita project is distributed under [GNU GPL v3](LICENSE). Upstream
-components retain their own copyright and license notices. The build
+You’re welcome to fork, change, and share this project. The original Vita
+frontend (`main.c`), audio buffer (`audio.h`), frame pacing (`pacing.h`),
+and `Makefile` are available under the [MIT License](LICENSE-MIT). You can
+reuse those files independently by keeping the copyright and license notice.
+
+The project as a whole remains under [GNU GPL v3](LICENSE), including
+the gameplay adaptations and camera data from `bof4-recomp`. When sharing
+a modified build, follow the GPL’s source and licensing requirements.
+Upstream components retain their own copyright and license notices. The build
 includes the [PCSX-ReARMed license](https://github.com/libretro/pcsx_rearmed/blob/e18c57469424764a191275868fa292da5899cb42/COPYING)
 as `PCSX-COPYING` in the VPK.
 
