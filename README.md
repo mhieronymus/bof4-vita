@@ -86,7 +86,7 @@ closed. `options.txt` stores the Vita settings separately.
 | **Vita (default)** | **960 × 544** | **480 × 272**, adds 80 per side and 16 above and below |
 
 Expanded views draw additional scenery. The UI stays centered, and movies
-and letterboxed scenes retain their original framing. During the blue
+and letterboxed scenes retain their original framing. During the
 battle transition, the renderer briefly zooms into the rotating image to
 cover the expanded view. The battlefield returns to your selected view.
 
@@ -154,9 +154,10 @@ on the victory screen, with totals capped at 9,999,999.
 - **Test coverage:** On a Vita with the European disc, the night tint
   covered the cinematic image and the blue battle spiral filled the display
   at 960 × 544. During Fou-Lu’s introduction, samples showed 99–100% speed
-  and 59–60 output FPS with no increase in `GAPS`. A Cliff save loaded
-  and reached the battle menu with `GAPS 0`. Scripted fights may start
-  without an encounter countdown. Later areas, reward balance and a
+  and 59–60 output FPS with no increase in `GAPS`. At both 25% and 100%
+  encounter rates, the Cliff test reached the battle menu with `GAPS 0`.
+  Scripted fights may start without an encounter countdown. Later areas,
+  reward balance and a
   complete playthrough remain unverified.
 
 When reporting a problem, include the app version, disc serial, area,

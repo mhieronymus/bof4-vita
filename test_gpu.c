@@ -83,6 +83,17 @@ static void check_effects(int base) {
     }
     submit(night,3);
     assert(vout_update(&gpu,0,base) && !bof_swirl);
+    // Initiative changes the tint. The crop still requires the exact
+    // framebuffer coordinates and a translucent textured quad.
+    spin[0] = spin[9] = 0x2e208020;
+    spin[17]--;
+    submit(spin,18);
+    assert(vout_update(&gpu,0,base) && !bof_swirl);
+    spin[17]++;
+    submit(spin,18);
+    assert(vout_update(&gpu,0,base) && bof_swirl == !!border.x);
+    submit(night,3);
+    assert(vout_update(&gpu,0,base) && !bof_swirl);
 }
 
 static void exercise(int view, int base) {

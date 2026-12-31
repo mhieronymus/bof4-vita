@@ -258,7 +258,7 @@ index 73ac6fd..6b2cb9e 100644
    {
      *width = *height = 0;
 diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
-index bcf670e..3f5da9d 100644
+index bcf670e..a2cc8b4 100644
 --- a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 +++ b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 @@ -203,6 +203,7 @@ static void do_fill(psx_gpu_struct *psx_gpu, u32 x, u32 y,
@@ -553,7 +553,7 @@ index bcf670e..3f5da9d 100644
          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base());
          break;
-@@ -1285,7 +1506,18 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1285,7 +1506,19 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[4] >> 16);
@@ -561,7 +561,8 @@ index bcf670e..3f5da9d 100644
 +        // Battle entry rotates two pieces of the other framebuffer.
 +        // The second piece completes the swirl, including on lists split
 +        // across DMA packets. Latch it until this page is cleared again.
-+        if (list[0] == 0x2e802020 && list[2] == 0x7fc00000 &&
++        // Initiative changes the tint, but uses the same framebuffer UVs.
++        if (current_command == 0x2e && list[2] == 0x7fc00000 &&
 +            (list[4] & ~0x100000u) == 0x010200bf &&
 +            list[6] == 0xef00 && list[8] == 0xefbf && expanded(psx_gpu) &&
 +            !psx_gpu->saved_viewport_start_x &&
@@ -573,7 +574,7 @@ index bcf670e..3f5da9d 100644
              (simplified_count = prim_try_simplify_quad_t(simplified_prim, list)))
          {
            for (i = 0; i < simplified_count; i++) {
-@@ -1340,7 +1572,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1340,7 +1573,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          get_vertex_data_xy_rgb(1, 4);
          get_vertex_data_xy_rgb(2, 8);
          get_vertex_data_xy_rgb(3, 12);
@@ -586,7 +587,7 @@ index bcf670e..3f5da9d 100644
          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base_g());
          break;
-@@ -1350,7 +1586,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1350,7 +1587,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[5] >> 16);
