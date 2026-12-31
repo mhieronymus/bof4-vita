@@ -26,11 +26,13 @@ bool select_disc(const char *serial);
 typedef struct { int x, y; } Border;
 extern Border border;
 extern bool bof_cinematic;
+extern bool bof_swirl;
 extern unsigned bof_economy;
 extern bool bof_track;
 void bof_project(int x, int y, unsigned fx, unsigned fy);
 bool bof_tag_polygon(uint32_t *cmd);
 bool world_map(void);
+bool prefer_native_rendering(void);
 void follow_mode(uint8_t *ram);
 bool letterboxed(const void *src, unsigned w, unsigned h, size_t pitch);
 bool tile_setup(uint32_t pc);
@@ -43,6 +45,10 @@ uint32_t bounds_instruction(uint32_t pc, uint32_t word);
 #define GAME_MODE       0x114850
 #define FIELD_MAP       0x11c944
 #define CRATER          0x040d
+#define TOMB            0x040e
+#define CLIFF           0x0414
+#define WATERFALL       0x0439
+#define FIELD_FLAGS     0x1172aa
 #define LEADER_ID       0x1172af
 #define FIELD_OBJ       0x116fb0
 #define FIELD_OBJ_SIZE  0xfc

@@ -20,9 +20,12 @@ int selection[OPTION_COUNT];
 static int carry[2];
 static bool battle;
 static bool world;
+static bool heavy_field;
 bool bof_cinematic;
+bool bof_swirl;
 unsigned bof_economy;
 bool world_map(void) { return world; }
+bool prefer_native_rendering(void) { return world || heavy_field; }
 static const Border borders[] = {{0,0}, {52,0}, {80,16}};
 Border border;
 
@@ -128,10 +131,19 @@ void follow_mode(uint8_t *ram) {
             ram[FIELD_OBJ - data_shift + leader*FIELD_OBJ_SIZE + 4] == 17;
     // The crater event is letterboxed throughout. Skip the hidden ground
     // tiles and side panels before rasterization, including the dragon.
-    unsigned field = read32(ram + FIELD_MAP - data_shift) & 0xffff;
+    unsigned location = read32(ram + FIELD_MAP - data_shift);
+    unsigned field = location & 0xffff, section = (location >> 16) & 255;
+    // The camp pan and Fou-Lu's entrance keep the same framing through
+    // field mode (2) and dialogue (4). The event locks the field with
+    // flags 0x48, then releases it as control returns to the player.
+    bool field_mode = mode == 2 || mode == 4;
+    heavy_field = field_mode && !section && (field == TOMB || field == WATERFALL);
+    bool scripted = (heavy_field || (field_mode && field == CLIFF &&
+                     section >= 2 && section <= 4)) &&
+                    (ram[FIELD_FLAGS - data_shift] & 0x48) == 0x48;
     bool event = mode == 4 && field != CRATER;
     bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7;
-    bool track = setting(STEADY) && scene && !world;
+    bool track = setting(STEADY) && scene && !prefer_native_rendering();
     stamp += (track != bof_track || last_field != field) ? 5 : 1;
     if (stamp >= 16384 || stamp < 5) {
         memset(projections,0,sizeof projections);
@@ -139,7 +151,7 @@ void follow_mode(uint8_t *ram) {
     }
     last_field = field;
     bof_track = track;
-    Border next = borders[scene ? setting(VIEW) : ORIGINAL];
+    Border next = borders[scene && !scripted ? setting(VIEW) : ORIGINAL];
     if (border.x != next.x || border.y != next.y) {
 #if defined(__vita__) || defined(BOF_TEST_WORKER)
         extern void bof_wait_renderer(void);

@@ -85,7 +85,9 @@ closed. `options.txt` stores the Vita settings separately.
 | **Vita (default)** | **960 × 544** | **480 × 272**, adds 80 per side and 16 above and below |
 
 Expanded views draw additional scenery. The UI stays centered, and movies
-and letterboxed scenes retain their original framing.
+and letterboxed scenes retain their original framing. During the blue
+battle transition, the renderer briefly zooms into the rotating image to
+cover the expanded view. The battlefield returns to your selected view.
 
 - **Output FPS:** Original, 25, 30, or **60**. The higher settings blend
   successive pictures when the source runs below the target. Game logic
@@ -104,7 +106,10 @@ and letterboxed scenes retain their original framing.
 
 On the European disc, 50 emulated ticks usually produce 25 new gameplay
 pictures per second. **`25 GAME 60 OUT 100%` means full speed with blended
-output.** Static screens can show `0 GAME` while emulation continues.
+output.** The camera pan during Fou-Lu’s introduction alternates between
+about 17 and 25 source pictures per second on the European disc. Check
+the speed percentage and audio gaps when diagnosing a slowdown there.
+Static screens can show `0 GAME` while emulation continues.
 Existing settings survive updates; newly added settings use their defaults.
 
 ## Gameplay options
@@ -132,13 +137,17 @@ on the victory screen, with totals capped at 9,999,999.
 - **Motion and sharpness:** frame blending can produce faint double images
   and add up to one source frame of visual delay. Choose Original to avoid
   blending. Anti-aliasing can soften sprites and dialogue text.
-- **Performance and audio:** the renderer can temporarily lower internal
-  resolution on the world map, during acceleration, and when audio runs
-  low. Occasional audio gaps are possible. A rising `GAPS` count during
+- **Performance and audio:** the renderer reuses the original PlayStation
+  image for the center of the world map and the first areas of Fou-Lu’s
+  tomb and waterfall. This can soften scenery and text. The same fallback
+  applies during acceleration and when audio runs low. Occasional audio
+  gaps are possible. A rising `GAPS` count during
   sustained play is useful for diagnosing stutter. Acceleration mutes
   audio, skips some draws, and may fall short of the requested speed.
-- **Test coverage:** The earlier 1.06 test build booted on hardware. The new AA
-  filter still needs extended gameplay testing. Later areas, battles,
+- **Test coverage:** The earlier 1.06 test build booted on hardware. The
+  battle transition, Cliff night scene and Fou-Lu rendering changes have
+  been tested locally with the European disc. Vita performance and audio
+  in those scenes still need verification. Later areas, battles,
   reward balance, and a complete playthrough remain unverified.
 
 When reporting a problem, include the app version, disc serial, area,

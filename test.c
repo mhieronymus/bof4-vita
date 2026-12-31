@@ -92,11 +92,49 @@ static unsigned total(unsigned addr) {
     return word;
 }
 
+static void check_scenes(unsigned shift) {
+    uint8_t *map = ram + FIELD_MAP - shift;
+    uint8_t *mode = ram + GAME_MODE - shift;
+    uint8_t *flags = ram + FIELD_FLAGS - shift;
+    selection[VIEW] = VITA_FULL;
+    unsigned fields[] = {TOMB, WATERFALL};
+    for (unsigned i=0; i<2; i++) {
+        map[0] = fields[i] & 255;
+        map[1] = fields[i] >> 8;
+        *flags = 0x48;
+        for (*mode=2; *mode<=4; *mode+=2) {
+            follow_mode(ram);
+            assert(!border.x && !bof_track && prefer_native_rendering());
+        }
+        *mode = 5;
+        follow_mode(ram);
+        assert(border.x == 80 && bof_track && !prefer_native_rendering());
+        *mode = 2;
+        *flags = 0;
+        follow_mode(ram);
+        assert(border.x == 80 && !bof_track && prefer_native_rendering());
+        map[2] = 1;
+        follow_mode(ram);
+        assert(border.x == 80 && bof_track && !prefer_native_rendering());
+        map[2] = 0;
+    }
+    map[0] = CLIFF & 255;
+    map[2] = 2;
+    *flags = 0x48;
+    follow_mode(ram);
+    assert(!border.x);
+    *flags = 0;
+    follow_mode(ram);
+    assert(border.x == 80 && bof_track);
+    memset(map,0,4);
+}
+
 int main(void) {
     check_audio();
     assert(!select_disc("SLES00000"));
     assert(select_disc("SLUS01324"));
     defaults();
+    check_scenes(0);
     check_output();
     check_projection();
     assert(setting(VIEW) == VITA_FULL && speed(1) == 2 && speed(0) == 1);
@@ -185,6 +223,7 @@ int main(void) {
         }
     assert(bounds_instruction(0x80143c64,0x24420010) == 0x24420010);
     assert(select_disc("SLES03552"));
+    check_scenes(0x2800);
     ram[0x112050] = 2;
     follow_mode(ram);
     assert(!world_map());

@@ -47,7 +47,7 @@ static unsigned queued, underruns;
 static bool playing;
 static unsigned width, height, pad;
 static int rate = 1;
-static bool changed, dirty, cinematic;
+static bool changed, dirty, cinematic, swirl;
 static FILE *boot_log;
 
 static void log_boot(enum retro_log_level level, const char *fmt, ...) {
@@ -158,7 +158,8 @@ static void finish_video(unsigned tick_us) {
     }
     if (source_ticks < 10) source_ticks++;
     if (!src || !w || !h || w > 1024 || h > 544) return;
-    bool bars = direct ? bof_cinematic : letterboxed(src,w,h,pending.pitch);
+    bool transition = bof_swirl && (w == 848 || w == 960) && h >= 480;
+    bool bars = !transition && (direct ? bof_cinematic : letterboxed(src,w,h,pending.pitch));
     if (w != width || h != height || !texture) {
         discard_history();
         SDL_DestroyTexture(texture);
@@ -167,7 +168,8 @@ static void finish_video(unsigned tick_us) {
         dest = texture = new_texture();
     }
     if (!dest || (!direct && SDL_UpdateTexture(dest,NULL,src,pending.pitch))) return;
-    history = output && dest == spare && bars == cinematic && w >= 640 && h >= 480;
+    history = output && dest == spare && bars == cinematic &&
+              transition == swirl && w >= 640 && h >= 480;
     if (output && dest == spare) {
         spare = previous;
         previous = texture;
@@ -177,6 +179,7 @@ static void finish_video(unsigned tick_us) {
     picture_span = source_ticks*tick_us;
     source_ticks = 0;
     cinematic = bars;
+    swirl = transition;
     dirty = true;
 }
 
@@ -207,8 +210,11 @@ static void draw_game(unsigned alpha) {
     if (!texture) return;
     int w = !cinematic && (width == 848 || width == 960) ? 960 : 726;
     SDL_Rect original = {((int)width-640)/2, ((int)height-480)/2, 640, 480};
+    // The rotating feedback image has no scenery outside the PS1 page.
+    // Inset far enough to avoid its uncovered corners at maximum rotation.
+    SDL_Rect spin = {((int)width-560)/2, ((int)height-318)/2, 560, 318};
     SDL_FRect dst = {(960-w)/2, 0, w, 544};
-    const SDL_Rect *crop = cinematic ? &original : NULL;
+    const SDL_Rect *crop = swirl ? &spin : cinematic ? &original : NULL;
     if (alpha < 255) draw_picture(previous,crop,dst,255);
     draw_picture(texture,crop,dst,alpha);
 }
@@ -584,7 +590,7 @@ static int run(SceSize size, void *args) {
             // for a few seconds instead of dropping GPU command lists.
             if (rate == 1 && (gaps != underruns || (playing && queued < LOW)))
                 recover_until = next + 4000000;
-            __atomic_store_n(&bof_economy, world_map() || rate > 1 ||
+            __atomic_store_n(&bof_economy, prefer_native_rendering() || rate > 1 ||
                              next < recover_until, __ATOMIC_RELAXED);
             prepare_video();
             sceKernelSignalSema(work,1);

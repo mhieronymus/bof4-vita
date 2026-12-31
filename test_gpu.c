@@ -8,7 +8,8 @@
 
 struct psx_gpu gpu;
 const unsigned char cmd_lengths[256] = {
-    [2]=2, [0x20]=3, [0x25]=6, [0x28]=4, [0x3a]=7, [0x60]=2, [0x62]=2, [0x65]=3
+    [2]=2, [0x20]=3, [0x25]=6, [0x28]=4, [0x2a]=4, [0x2e]=8,
+    [0x3a]=7, [0x60]=2, [0x62]=2, [0x65]=3
 };
 void SysPrintf(const char *fmt, ...) { (void)fmt; }
 static unsigned short *pixels;
@@ -36,6 +37,54 @@ static void submit(uint32_t *cmds, int n) {
 
 #define XY(x,y) ((uint16_t)(x) | ((uint32_t)(uint16_t)(y)<<16))
 #define PIXEL(px,py) pixels[2*((px)+border.x) + 2048*((py)+border.y)]
+static void check_effects(int base) {
+    // Cliff: a moving additive layer and a fixed subtractive night tint.
+    uint32_t night[] = {
+        0x02808080, XY(0,base), XY(320,240), 0xe1000020,
+        0x2a305050, XY(0,40), XY(320,40), XY(0,280), XY(320,280),
+        0xe1000040,
+        0x2a305050, XY(0,0), XY(320,0), XY(0,240), XY(320,240)
+    };
+    submit(night,sizeof night/4);
+    assert(vout_update(&gpu,0,base));
+    assert(PIXEL(160,0) != PIXEL(160,40));
+    for (int j=0; j<out_h; j++) {
+        int y = j/2 - border.y;
+        int row = y < 0 ? 0 : y > 239 ? 239 : y;
+        uint16_t expected = gpu.vram[(base+row)*1024+160];
+        for (int i=0; i<out_w; i++)
+            assert(pixels[j*1024+i] == expected);
+    }
+    // Smaller UI panels should still end at the original bounds.
+    uint32_t panel[] = {0x2affffff, XY(0,0), XY(320,0), XY(0,80), XY(320,80)};
+    submit(panel,5);
+    assert(vout_update(&gpu,0,base));
+    assert(!PIXEL(50,50) && PIXEL(50,81));
+    if (border.x) assert(PIXEL(-1,50) && PIXEL(320,50));
+
+    // Split the two feedback quads across lists as happens during DMA.
+    uint32_t page = base ? 0 : 0x100000;
+    uint32_t spin[] = {
+        0x2e802020, XY(0,-1), 0x7fc00000, XY(128,-1), page|0x01000080,
+        XY(-1,239), 0xef00, XY(127,239), 0xef80,
+        0x2e802020, XY(128,-1), 0x7fc00000, XY(320,0), page|0x010200bf,
+        XY(127,239), 0xef00, XY(319,240), 0xefbf
+    };
+    submit(spin,9);
+    assert(vout_update(&gpu,0,base) && !bof_swirl);
+    submit(spin+9,9);
+    assert(vout_update(&gpu,0,base) && bof_swirl == !!border.x);
+    if (bof_swirl) {
+        for (int y=0; y<240; y++)
+            for (int x=0; x<320; x++)
+                assert(PIXEL(x,y) == gpu.vram[(base+y)*1024+x]);
+        assert(vout_update(&gpu,0,256-base) && !bof_swirl);
+        assert(vout_update(&gpu,0,base) && bof_swirl);
+    }
+    submit(night,3);
+    assert(vout_update(&gpu,0,base) && !bof_swirl);
+}
+
 static void exercise(int view, int base) {
     uint8_t *ram = calloc(1,0x200000);
     ram[GAME_MODE] = 2;
@@ -127,6 +176,7 @@ static void exercise(int view, int base) {
     assert(gpu.vram[(base+92)*1024+150]==31);
     assert(PIXEL(150,92)==(bof_economy ? 31 : 0));
     assert(*(&PIXEL(150,92)+1)==31);
+    check_effects(base);
 }
 
 int main(void) {
@@ -152,5 +202,5 @@ int main(void) {
     }
     free(egpu.enhancement_buf_ptr - 64*1024);
     free(gpu.vram);
-    puts("GPU: all viewports, both pages, adaptive rendering, masks, fades and VRAM feedback passed");
+    puts("GPU: all views, both pages, adaptive rendering, masks, night tints, battle spin and VRAM feedback passed");
 }

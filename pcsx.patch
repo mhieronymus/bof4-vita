@@ -258,7 +258,7 @@ index 73ac6fd..6b2cb9e 100644
    {
      *width = *height = 0;
 diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
-index bcf670e..29955b5 100644
+index bcf670e..3f5da9d 100644
 --- a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 +++ b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 @@ -203,6 +203,7 @@ static void do_fill(psx_gpu_struct *psx_gpu, u32 x, u32 y,
@@ -269,7 +269,7 @@ index bcf670e..29955b5 100644
    vertexes[vertex_number].x = sign_extend_11bit(list_s16[offset16]);           \
    vertexes[vertex_number].y = sign_extend_11bit(list_s16[(offset16) + 1]);     \
  
-@@ -911,7 +912,36 @@ static int select_enhancement_buf_index(psx_gpu_struct *psx_gpu, s32 x, s32 y)
+@@ -911,7 +912,37 @@ static int select_enhancement_buf_index(psx_gpu_struct *psx_gpu, s32 x, s32 y)
  }
  
  #define select_enhancement_buf_by_index(psx_gpu_, i_) \
@@ -279,6 +279,7 @@ index bcf670e..29955b5 100644
 +// Latch the resolution at the page clear. Never mix two quality levels
 +// within one frame or discard writes to the game's real framebuffer.
 +static unsigned native_page[2];
++static unsigned swirl_page[2];
 +static int native_center(psx_gpu_struct *g)
 +{
 +  int y = g->saved_viewport_start_y;
@@ -307,7 +308,7 @@ index bcf670e..29955b5 100644
  
  static void *select_enhancement_buf_ptr(psx_gpu_struct *psx_gpu, s32 x, s32 y)
  {
-@@ -1041,6 +1071,32 @@ static int check_enhanced_range(psx_gpu_struct *psx_gpu, int x, int y)
+@@ -1041,6 +1072,32 @@ static int check_enhanced_range(psx_gpu_struct *psx_gpu, int x, int y)
    return 1;
  }
  
@@ -340,7 +341,7 @@ index bcf670e..29955b5 100644
  static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
   vertex_struct *vertexes, u32 current_command)
  {
-@@ -1052,6 +1108,32 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
+@@ -1052,6 +1109,32 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
    if (!psx_gpu->hack_disable_main)
      render_triangle_p(psx_gpu, triangle.vertexes, current_command);
  
@@ -373,7 +374,7 @@ index bcf670e..29955b5 100644
    if (!check_enhanced_range(psx_gpu, triangle.vertexes[0]->x,
          triangle.vertexes[2]->x))
      return;
-@@ -1061,10 +1143,77 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
+@@ -1061,10 +1144,97 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
  
    shift_vertices3(triangle.vertexes);
    shift_triangle_area();
@@ -448,10 +449,30 @@ index bcf670e..29955b5 100644
 +  }
 +}
 +
++// Cliff's night pan adds a moving 320x240 layer and subtracts a fixed
++// one. Extend flat tints only; preserve the moving edge inside the page.
++// The original rasterizer clips to the same 320x240 pixels as before.
++static void extend_tint(psx_gpu_struct *g, vertex_struct *v)
++{
++  int y = v[0].y;
++  if (!expanded(g) || g->offset_x != g->saved_viewport_start_x ||
++      g->offset_y != g->saved_viewport_start_y ||
++      v[0].x || v[2].x || v[1].x != 320 || v[3].x != 320 ||
++      v[1].y != y || v[2].y != y+240 || v[3].y != y+240 ||
++      y <= -240 || y >= 240)
++    return;
++  v[0].x = v[2].x = -border.x;
++  v[1].x = v[3].x = 320 + border.x;
++  if (y <= 0)
++    v[0].y = v[1].y = min(y, -border.y);
++  if (y >= 0)
++    v[2].y = v[3].y = max(y+240, 240+border.y);
++}
++
  static void do_quad_enhanced(psx_gpu_struct *psx_gpu, vertex_struct *vertexes,
   u32 current_command)
  {
-@@ -1150,7 +1299,36 @@ static void do_sprite_enhanced(psx_gpu_struct *psx_gpu, int x, int y,
+@@ -1150,7 +1320,36 @@ static void do_sprite_enhanced(psx_gpu_struct *psx_gpu, int x, int y,
    u32 flags = (cmd_rgb >> 24);
    u32 color = cmd_rgb & 0xffffff;
  
@@ -489,12 +510,13 @@ index bcf670e..29955b5 100644
  }
  #endif
  
-@@ -1223,6 +1401,17 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1223,6 +1422,18 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
  
          do_fill(psx_gpu, x, y, width, height, color);
  
 +        if (x == 0 && (y == 0 || y == 256) && width == 320 && height == 240) {
 +          unsigned use_native = __atomic_load_n(&bof_economy, __ATOMIC_RELAXED);
++          __atomic_store_n(&swirl_page[y >> 8], 0, __ATOMIC_RELAXED);
 +          __atomic_store_n(&native_page[y >> 8], use_native, __ATOMIC_RELAXED);
 +          if (use_native && !border.x)
 +            break;
@@ -507,7 +529,7 @@ index bcf670e..29955b5 100644
          i1 = select_enhancement_buf_index(psx_gpu, x, y);
          i2 = select_enhancement_buf_index(psx_gpu, x + width - 1, y + height - 1);
          if (i1 < 0 || i1 != i2) {
-@@ -1235,6 +1424,12 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1235,6 +1446,12 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          y <<= psx_gpu->enhancement_shift_y;
          width <<= psx_gpu->enhancement_shift_x;
          height <<= psx_gpu->enhancement_shift_y;
@@ -520,25 +542,38 @@ index bcf670e..29955b5 100644
          render_block_fill_enh(psx_gpu, color, x, y, width, height);
          break;
        }
-@@ -1276,6 +1471,8 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1276,6 +1493,10 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          get_vertex_data_xy(2, 6);
          get_vertex_data_xy(3, 8);
  
 +        if (list[0] == 0x28000000 && expanded(psx_gpu))
 +          extend_exit_mask(vertexes);
++        else if (current_command == 0x2a)
++          extend_tint(psx_gpu, vertexes);
          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base());
          break;
-@@ -1285,7 +1482,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1285,7 +1506,18 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[4] >> 16);
 -        if (!(psx_gpu->render_state_base & RENDER_STATE_DITHER) &&
++        // Battle entry rotates two pieces of the other framebuffer.
++        // The second piece completes the swirl, including on lists split
++        // across DMA packets. Latch it until this page is cleared again.
++        if (list[0] == 0x2e802020 && list[2] == 0x7fc00000 &&
++            (list[4] & ~0x100000u) == 0x010200bf &&
++            list[6] == 0xef00 && list[8] == 0xefbf && expanded(psx_gpu) &&
++            !psx_gpu->saved_viewport_start_x &&
++            (psx_gpu->saved_viewport_start_y == 0 ||
++             psx_gpu->saved_viewport_start_y == 256))
++          __atomic_store_n(&swirl_page[psx_gpu->saved_viewport_start_y >> 8],
++                           1, __ATOMIC_RELAXED);
 +        if ((list[1] & 0x3800) != 0x1000 && !(psx_gpu->render_state_base & RENDER_STATE_DITHER) &&
              (simplified_count = prim_try_simplify_quad_t(simplified_prim, list)))
          {
            for (i = 0; i < simplified_count; i++) {
-@@ -1340,7 +1537,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1340,7 +1572,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          get_vertex_data_xy_rgb(1, 4);
          get_vertex_data_xy_rgb(2, 8);
          get_vertex_data_xy_rgb(3, 12);
@@ -551,7 +586,7 @@ index bcf670e..29955b5 100644
          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base_g());
          break;
-@@ -1350,7 +1551,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1350,7 +1586,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[5] >> 16);
@@ -561,7 +596,7 @@ index bcf670e..29955b5 100644
          {
            for (i = 0; i < simplified_count; i++) {
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
-index a8e5e93..0f4f704 100644
+index a8e5e93..4a21236 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c
 +++ b/plugins/gpu_neon/psx_gpu_if.c
 @@ -30,6 +30,11 @@ static int initialized;
@@ -585,15 +620,18 @@ index a8e5e93..0f4f704 100644
  
  static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
   int *vram_h)
-@@ -61,6 +66,21 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
+@@ -61,6 +66,24 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
    if (ret == NULL)
      return NULL;
  
 +  // Compose the native center only after the render worker completes the
 +  // displayed page. Texture feedback and mask bits remain intact in VRAM.
-+  if (!*x && (*y == 0 || *y == 256) && *w == 320 && *h == 240 &&
-+      __atomic_load_n(&native_page[*y >> 8], __ATOMIC_RELAXED)) {
-+    if (border.y) {
++  int page = !*x && (*y == 0 || *y == 256) && *w == 320 && *h == 240;
++  bof_swirl = page && border.x &&
++    __atomic_load_n(&swirl_page[*y >> 8], __ATOMIC_RELAXED);
++  if (page && (bof_swirl ||
++      __atomic_load_n(&native_page[*y >> 8], __ATOMIC_RELAXED))) {
++    if (border.y && !bof_swirl) {
 +      u16 *src = margin[*y >> 8][1];
 +      u16 *dst = ret + *y * 2048 - 32*1024 - 160;
 +      scale2x_tiles8(dst, src, 60, 16);
@@ -607,7 +645,7 @@ index a8e5e93..0f4f704 100644
    *x <<= egpu.enhancement_shift_x;
    *y <<= egpu.enhancement_shift_y;
    *w <<= egpu.enhancement_shift_x;
-@@ -81,7 +101,7 @@ static void map_enhancement_buffer(void)
+@@ -81,7 +104,7 @@ static void map_enhancement_buffer(void)
      gpu.get_enhancement_bufer = NULL;
    }
    else {
@@ -616,7 +654,7 @@ index a8e5e93..0f4f704 100644
      gpu.get_enhancement_bufer = get_enhancement_bufer;
    }
  }
-@@ -102,7 +122,7 @@ int renderer_init(void)
+@@ -102,7 +125,7 @@ int renderer_init(void)
  void renderer_finish(void)
  {
    if (egpu.enhancement_buf_ptr != NULL) {
