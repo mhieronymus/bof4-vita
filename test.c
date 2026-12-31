@@ -86,6 +86,72 @@ static void check_audio(void) {
     }
 }
 
+// Model the 512-frame SDL callback independently of emulated ticks.
+// Check the measured cold-core delays at different callback phases.
+static void check_reserve(int fps, int target, int ticks, int stall_us) {
+    static int16_t input[2*882], out[2*512];
+    unsigned batch = 44100 / fps;
+    int period = (1000000+fps/2)/fps;
+    for (unsigned phase=0; phase<512; phase+=64) {
+        AudioBuffer b = {.queued=TARGET,.playing=true};
+        unsigned long long clock = phase*1000000ULL;
+        for (int i=0; i<=ticks; i++) {
+            int elapsed = i==ticks ? stall_us :
+                period + audio_correction(b.queued,target);
+            if (i<ticks) assert(enqueue(&b,input,batch)==batch);
+            clock += 44100ULL*elapsed;
+            while (clock >= 512000000) {
+                play_audio(&b,(uint8_t *)out,512);
+                clock -= 512000000;
+            }
+        }
+        assert(b.playing && !b.underruns);
+    }
+}
+
+static void check_transitions(unsigned shift) {
+    uint8_t *mode=ram+GAME_MODE-shift, *steps=ram+STEPS_LEFT-shift;
+    ram[ENGINE_SLOT]=15;
+    *mode=0;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *mode=1;
+    assert(follow_mode(ram)==FIRST_FIELD);
+    assert(follow_mode(ram)==FIRST_FIELD);
+    *mode=2;
+    *steps=0xff;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *steps=11;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *steps=9;
+    assert(follow_mode(ram)==APPROACHING_BATTLE);
+    for (int i=0; i<80; i++) follow_mode(ram);
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *steps=8;
+    assert(follow_mode(ram)==APPROACHING_BATTLE);
+    ram[FIELD_FLAGS-shift+1]=0x20;
+    *steps=7;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    ram[FIELD_FLAGS-shift+1]=0;
+    selection[ENCOUNTERS]=0;
+    *steps=6;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    selection[ENCOUNTERS]=4;
+    *steps=0xff;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *steps=3;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *steps=1;
+    assert(follow_mode(ram)==APPROACHING_BATTLE);
+    *steps=0;
+    assert(follow_mode(ram)==APPROACHING_BATTLE);
+    *mode=5;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *mode=1;
+    assert(follow_mode(ram)==NO_TRANSITION);
+    *mode=0;
+    ram[ENGINE_SLOT]=0;
+}
+
 static unsigned total(unsigned addr) {
     uint32_t word;
     memcpy(&word, ram + addr, 4);
@@ -146,9 +212,16 @@ static void check_scenes(unsigned shift) {
 
 int main(void) {
     check_audio();
+    for (int fps=50; fps<=60; fps+=10) {
+        check_reserve(fps,BATTLE_TARGET,80,157000);
+        check_reserve(fps,LOAD_TARGET,200,400000);
+    }
+    assert(audio_correction(TARGET,TARGET)==0);
+    assert(audio_correction(BATTLE_TARGET,TARGET)==1500);
     assert(!select_disc("SLES00000"));
     assert(select_disc("SLUS01324"));
     defaults();
+    check_transitions(0);
     check_scenes(0);
     check_output();
     check_projection();
@@ -238,6 +311,7 @@ int main(void) {
         }
     assert(bounds_instruction(0x80143c64,0x24420010) == 0x24420010);
     assert(select_disc("SLES03552"));
+    check_transitions(0x2800);
     check_scenes(0x2800);
     ram[0x112050] = 2;
     follow_mode(ram);

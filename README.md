@@ -105,6 +105,12 @@ cover the expanded view. The battlefield returns to your selected view.
   audio in milliseconds and `GAPS`, the number of audio buffer underruns
   since launch.
 
+The audio queue normally holds about 104 ms. The port builds a temporary
+reserve when loading the first field (up to about 440 ms) and as a random
+battle approaches (about 210 ms). This lets playback continue while the
+core prepares the next scene. You may see the speed percentage rise or
+dip briefly, and sounds can lag behind the picture as the queue fills.
+
 On the European disc, 50 emulated ticks usually produce 25 new gameplay
 pictures per second. **`25 GAME 60 OUT 100%` means full speed with blended
 output.** The camera pan during Fou-Lu’s introduction alternates between
@@ -148,9 +154,10 @@ on the victory screen, with totals capped at 9,999,999.
 - **Test coverage:** On a Vita with the European disc, the night tint
   covered the cinematic image and the blue battle spiral filled the display
   at 960 × 544. During Fou-Lu’s introduction, samples showed 99–100% speed
-  and 59–60 output FPS with no increase in `GAPS`. Audio gaps can still
-  occur on loading and entering battle. Later areas, reward balance and
-  a complete playthrough remain unverified.
+  and 59–60 output FPS with no increase in `GAPS`. A Cliff save loaded
+  and reached the battle menu with `GAPS 0`. Scripted fights may start
+  without an encounter countdown. Later areas, reward balance and a
+  complete playthrough remain unverified.
 
 When reporting a problem, include the app version, disc serial, area,
 display settings, steps to reproduce it, and any relevant counter readings.

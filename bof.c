@@ -117,7 +117,34 @@ bool bof_tag_polygon(uint32_t *cmd) {
     return true;
 }
 
-void follow_mode(uint8_t *ram) {
+// A cold field load and the start of the battle overlay can each block
+// the core for several audio callbacks. Give the frontend advance notice
+// without changing the game's encounter roll or the number of steps.
+static enum Transition transition(unsigned mode, const uint8_t *ram) {
+    static unsigned previous_mode, previous_steps, recent;
+    static bool first_field;
+    if (mode != previous_mode) {
+        first_field = mode == 1 && previous_mode == 0;
+        previous_mode = mode;
+        recent = previous_steps = 0;
+    }
+    if (first_field) return FIRST_FIELD;
+    if (mode != 2 || world || !setting(ENCOUNTERS) ||
+        read32(ram + ENGINE_SLOT) != 15 || (ram[FIELD_FLAGS-data_shift+1] & 0x20)) {
+        recent = previous_steps = 0;
+        return NO_TRANSITION;
+    }
+    unsigned steps = ram[STEPS_LEFT-data_shift];
+    // 0xff requests a new roll. A stationary party should not keep
+    // extra audio latency just because the next battle is nearby.
+    if (steps > 10 || steps > previous_steps) recent = 0;
+    else if (steps < previous_steps && previous_steps != 0xff) recent = 80;
+    else if (recent) recent--;
+    previous_steps = steps;
+    return recent ? APPROACHING_BATTLE : NO_TRANSITION;
+}
+
+enum Transition follow_mode(uint8_t *ram) {
     unsigned mode = read32(ram + GAME_MODE - data_shift) & 0xffff;
     battle = mode == 5;
     // Keep the framing through dialogue, camera turns and shop visits.
@@ -164,6 +191,7 @@ void follow_mode(uint8_t *ram) {
 #endif
         border = next;
     }
+    return transition(mode,ram);
 }
 
 // The game masks 20 lines at each edge, but dialogue boxes can overlap

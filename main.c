@@ -568,7 +568,7 @@ static int run(SceSize size, void *args) {
             }
             held = open;
             if (open) pad &= ~chord;
-            follow_mode(ram);
+            enum Transition transition = follow_mode(ram);
             int target = speed(c.rx > 210);
             if (target != rate) {
                 rate = target;
@@ -638,8 +638,9 @@ static int run(SceSize size, void *args) {
                     next = now;
                     continue;
                 }
-                int correction = ((int)queued - TARGET)*2;
-                next += correction < -1500 ? -1500 : correction > 1500 ? 1500 : correction;
+                int target_frames = transition == FIRST_FIELD ? LOAD_TARGET :
+                    transition == APPROACHING_BATTLE ? BATTLE_TARGET : TARGET;
+                next += audio_correction(queued,target_frames);
             }
             if (now > next+33333) next = now;
             if (output) wait_output(&meter,next,false);
