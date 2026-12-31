@@ -106,6 +106,15 @@ static void check_scenes(unsigned shift) {
             follow_mode(ram);
             assert(!border.x && !bof_track && prefer_native_rendering());
         }
+        *mode = 2;
+        *flags = 0x40;
+        ram[FIELD_OBJ-shift+4] = 2;
+        follow_mode(ram);
+        assert((border.x == 0) == (fields[i] == TOMB));
+        ram[FIELD_OBJ-shift+4] = 1;
+        follow_mode(ram);
+        assert(border.x == 80);
+        *flags = 0x48;
         *mode = 5;
         follow_mode(ram);
         assert(border.x == 80 && bof_track && !prefer_native_rendering());

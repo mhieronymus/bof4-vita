@@ -127,20 +127,22 @@ void follow_mode(uint8_t *ram) {
     // The party leader runs program 17 on world maps. MAP_ID can already
     // refer to the destination while the map is still on the screen.
     unsigned leader = ram[LEADER_ID - data_shift];
-    world = (mode == 2 || fading) && leader < 3 &&
-            ram[FIELD_OBJ - data_shift + leader*FIELD_OBJ_SIZE + 4] == 17;
-    // The crater event is letterboxed throughout. Skip the hidden ground
-    // tiles and side panels before rasterization, including the dragon.
+    unsigned program = leader < 3 ?
+        ram[FIELD_OBJ - data_shift + leader*FIELD_OBJ_SIZE + 4] : 0;
+    world = (mode == 2 || fading) && program == 17;
     unsigned location = read32(ram + FIELD_MAP - data_shift);
     unsigned field = location & 0xffff, section = (location >> 16) & 255;
-    // The camp pan and Fou-Lu's entrance keep the same framing through
-    // field mode (2) and dialogue (4). The event locks the field with
-    // flags 0x48, then releases it as control returns to the player.
+    // The camp pan and Fou-Lu's entrance stay letterboxed through field
+    // mode (2) and dialogue (4). The tomb script drops flag 0x08 when
+    // Fou-Lu starts walking, while 0x40 and the scripted walk remain.
     bool field_mode = mode == 2 || mode == 4;
     heavy_field = field_mode && !section && (field == TOMB || field == WATERFALL);
-    bool scripted = (heavy_field || (field_mode && field == CLIFF &&
-                     section >= 2 && section <= 4)) &&
-                    (ram[FIELD_FLAGS - data_shift] & 0x48) == 0x48;
+    bool camp = field_mode && field == CLIFF && section >= 2 && section <= 4;
+    unsigned flags = ram[FIELD_FLAGS - data_shift];
+    bool scripted = (heavy_field || camp) && (flags & 0x48) == 0x48;
+    if (heavy_field && field == TOMB && (flags & 0x40) && program == 2)
+        scripted = true;
+    // The crater event is letterboxed throughout, including the dragon.
     bool event = mode == 4 && field != CRATER;
     bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7;
     bool track = setting(STEADY) && scene && !prefer_native_rendering();
