@@ -5,9 +5,10 @@
 **v0.9 · Experimental** · [Install](#installation) · [Controls](#controls) · [Build the VPK](BUILDING.md)
 
 Play *Breath of Fire IV* directly from the Vita home screen using your
-own European or US PlayStation disc dump. **A full playthrough is still
-pending.** The European game normally draws 25 frames per second at full
-speed. You can select 30 or 60 FPS output with frame blending.
+own European or US PlayStation disc dump. **The project will stay at 0.9
+until a full playthrough has been tested.** The European game normally
+draws 25 frames per second at full speed. You can select 30 or 60 FPS
+output with frame blending.
 
 ## Highlights
 
@@ -144,7 +145,7 @@ on the victory screen, with totals capped at 9,999,999.
   gaps are possible. A rising `GAPS` count during
   sustained play is useful for diagnosing stutter. Acceleration mutes
   audio, skips some draws, and may fall short of the requested speed.
-- **Test coverage:** The earlier 1.06 test build booted on hardware. The
+- **Test coverage:** Earlier development builds booted on hardware. The
   battle transition, Cliff night scene and Fou-Lu rendering changes have
   been tested locally with the European disc. Vita performance and audio
   in those scenes still need verification. Later areas, battles,

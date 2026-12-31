@@ -52,6 +52,7 @@ build/eboot.bin: build/bof4.elf
 	vita-make-fself -s build/bof4.velf $@
 
 build/param.sfo: Makefile | build
+	# Vita encodes 0.9 as 00.90. Keep this until full playthrough testing.
 	vita-mksfoex -s TITLE_ID=BOF400001 -s APP_VER=00.90 -s VERSION=00.90 "BoF IV" $@
 
 bof4.vpk: build/eboot.bin build/param.sfo LICENSE LICENSE-MIT $(LIB) $(ART)

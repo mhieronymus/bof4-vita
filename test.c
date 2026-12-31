@@ -321,7 +321,7 @@ int main(void) {
     assert(setting(OUTPUT_FPS)==30 && !setting(STEADY) && !setting(ANTIALIAS));
     FILE *f = fopen("build/test.cfg","wb");
     assert(f);
-    fputs("1\n1\n0\n4\n0\n0\n2\n0\n0\n",f); // 1.05: explicit Original and wobble off
+    fputs("1\n1\n0\n4\n0\n0\n2\n0\n0\n",f); // Older settings: explicit Original and wobble off
     fclose(f);
     assert(load_options("build/test.cfg") && setting(ANTIALIAS));
     assert(setting(VIEW)==WIDE && !setting(OUTPUT_FPS) && !setting(STEADY));

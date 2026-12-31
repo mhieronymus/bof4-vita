@@ -510,7 +510,7 @@ static int run(SceSize size, void *args) {
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(ROOT, 0777);
     boot_log = fopen(ROOT "/boot.log", "w");
-    log_boot(RETRO_LOG_INFO, "BoF IV Vita 0.90\n");
+    log_boot(RETRO_LOG_INFO, "BoF IV Vita 0.9\n");
     scePowerSetArmClockFrequency(444);
     scePowerSetBusClockFrequency(222);
     defaults();
