@@ -158,6 +158,89 @@ static unsigned total(unsigned addr) {
     return word;
 }
 
+static void check_scene_fps(unsigned shift) {
+    uint8_t *map = ram + FIELD_MAP - shift;
+    uint8_t *mode = ram + GAME_MODE - shift;
+    uint8_t *flags = ram + FIELD_FLAGS - shift;
+    uint8_t *program = ram + FIELD_OBJ - shift + 4;
+    uint8_t *party = ram + PARTY_SLOTS - shift;
+    uint32_t site = shift ? 0x80141504 : 0x80143b84;
+    ram[ENGINE_SLOT] = 15;
+    *mode = 2;
+    map[0] = 0x14;
+    map[1] = 0x10; // a different field, outside the early map list
+    *flags = 0x48;
+    *program = 1;
+    follow_mode(ram);
+    assert(!bof_scene_30 && border.x == 80);
+    *program = 2;
+    unsigned backdrops[] = {SAND_FLIER_NIGHT, SAND_FLIER_DAY};
+    for (unsigned i=0; i<2; i++) {
+        map[0] = backdrops[i] & 255;
+        map[1] = backdrops[i] >> 8;
+        follow_mode(ram);
+        assert(bof_scene_30 && bof_cutscene && !bof_expand_scene && !border.x);
+    }
+    map[0] = 0x14;
+    map[1] = 0x10;
+    follow_mode(ram);
+    assert(bof_scene_30 && border.x == 80 && !bof_track && prefer_native_rendering());
+    assert(bof_cutscene && bof_expand_scene);
+    for (int i = CUT_ORIGINAL; i <= CUT_ZOOM; i++) {
+        selection[CUTSCENE] = i;
+        follow_mode(ram);
+        assert(bof_scene_30 && bof_cutscene);
+        assert(bof_expand_scene == (i == CUT_EXPANDED));
+        assert(border.x == (bof_expand_scene ? 80 : 0));
+    }
+    selection[CUTSCENE] = CUT_EXPANDED;
+    selection[VIEW] = WIDE;
+    follow_mode(ram);
+    assert(bof_expand_scene && border.x == 52 && !border.y);
+    selection[VIEW] = ORIGINAL;
+    follow_mode(ram);
+    assert(!bof_expand_scene && !border.x);
+    selection[VIEW] = VITA_FULL;
+    assert(scene_geometry(site) && !scene_geometry(ENCOUNTER_CHECK));
+    assert(bounds_instruction(site,0x24420010)==0x24420060);
+    *mode = 4;
+    *flags = 0x40;
+    follow_mode(ram);
+    assert(bof_scene_30 && border.x == 80);
+    *mode = 1;
+    follow_mode(ram);
+    assert(!bof_scene_30 && bof_cutscene && bof_expand_scene && border.x == 80);
+    *mode = 4;
+    map[0]++;
+    follow_mode(ram);
+    assert(!bof_scene_30 && border.x == 80);
+    *mode = 2;
+    *flags = 0;
+    *program = 1;
+    *party = FOU_LU;
+    selection[CUTSCENE] = CUT_ZOOM;
+    follow_mode(ram);
+    assert(bof_scene_30 && border.x == 80 && border.y == 16);
+    assert(!bof_cutscene && !bof_expand_scene);
+    selection[CUTSCENE] = CUT_EXPANDED;
+    assert(bounds_instruction(site,0x24420010)==0x24420060);
+    selection[SCENE_FPS] = 0;
+    follow_mode(ram);
+    assert(!bof_scene_30 && !scene_geometry(site) && bof_track);
+    selection[SCENE_FPS] = 1;
+    *program = 17;
+    follow_mode(ram);
+    assert(!bof_scene_30 && world_map());
+    *program = 1;
+    *mode = 5;
+    follow_mode(ram);
+    assert(!bof_scene_30);
+    *mode = 2;
+    *party = *program = ram[ENGINE_SLOT] = 0;
+    memset(map,0,4);
+    follow_mode(ram);
+}
+
 static void check_scenes(unsigned shift) {
     uint8_t *map = ram + FIELD_MAP - shift;
     uint8_t *mode = ram + GAME_MODE - shift;
@@ -170,13 +253,17 @@ static void check_scenes(unsigned shift) {
         *flags = 0x48;
         for (*mode=2; *mode<=4; *mode+=2) {
             follow_mode(ram);
+            assert(border.x == 80 && bof_expand_scene);
+            selection[CUTSCENE] = CUT_ORIGINAL;
+            follow_mode(ram);
             assert(!border.x && !bof_track && prefer_native_rendering());
+            selection[CUTSCENE] = CUT_EXPANDED;
         }
         *mode = 2;
         *flags = 0x40;
         ram[FIELD_OBJ-shift+4] = 2;
         follow_mode(ram);
-        assert((border.x == 0) == (fields[i] == TOMB));
+        assert(border.x == 80 && bof_expand_scene == (fields[i] == TOMB));
         ram[FIELD_OBJ-shift+4] = 1;
         follow_mode(ram);
         assert(border.x == 80);
@@ -203,11 +290,48 @@ static void check_scenes(unsigned shift) {
     *mode = 2;
     map[2] = 2;
     follow_mode(ram);
+    assert(border.x == 80 && bof_expand_scene);
+    selection[CUTSCENE] = CUT_ZOOM;
+    follow_mode(ram);
     assert(!border.x);
+    selection[CUTSCENE] = CUT_EXPANDED;
     *flags = 0;
     follow_mode(ram);
     assert(border.x == 80 && bof_track);
+    map[0] = CRATER & 255;
+    map[1] = CRATER >> 8;
+    map[2] = 0;
+    *mode = 4;
+    *flags = 0x48;
+    follow_mode(ram);
+    assert(bof_cutscene && !bof_expand_scene && !border.x);
+    *mode = 2;
+    *flags = 0;
+    follow_mode(ram);
+    assert(!bof_cutscene && !bof_expand_scene && border.x == 80);
     memset(map,0,4);
+}
+
+static void check_zoom(void) {
+    static uint16_t src[480][1024];
+    selection[CUTSCENE] = CUT_ZOOM;
+    assert(!bof_cutscene && zoom_top(src,320,240,sizeof src[0]) == -1);
+    bof_cutscene = true;
+    for (int s=1; s<=2; s++) {
+        int w = 320*s, h = 240*s, crop = s == 1 ? 181 : 363;
+        size_t pitch = sizeof src[0];
+        assert(zoom_top(src,w,h,pitch) == (h-crop)/2);
+        src[18*s][50] = 1;
+        assert(zoom_top(src,w,h,pitch) == 16*s);
+        src[18*s][50] = 0;
+        src[221*s][50] = 1;
+        assert(zoom_top(src,w,h,pitch) + crop == 224*s);
+        src[221*s][50] = 0;
+    }
+    assert(zoom_top(src,320,224,sizeof src[0]) == -1);
+    selection[CUTSCENE] = CUT_EXPANDED;
+    assert(zoom_top(src,320,240,sizeof src[0]) == -1);
+    bof_cutscene = false;
 }
 
 int main(void) {
@@ -222,7 +346,9 @@ int main(void) {
     assert(select_disc("SLUS01324"));
     defaults();
     check_transitions(0);
+    check_scene_fps(0);
     check_scenes(0);
+    check_zoom();
     check_output();
     check_projection();
     assert(setting(VIEW) == VITA_FULL && speed(1) == 2 && speed(0) == 1);
@@ -312,6 +438,7 @@ int main(void) {
     assert(bounds_instruction(0x80143c64,0x24420010) == 0x24420010);
     assert(select_disc("SLES03552"));
     check_transitions(0x2800);
+    check_scene_fps(0x2800);
     check_scenes(0x2800);
     ram[0x112050] = 2;
     follow_mode(ram);
@@ -394,16 +521,20 @@ int main(void) {
     selection[OUTPUT_FPS] = 2;
     selection[STEADY] = 0;
     selection[ANTIALIAS] = 0;
+    selection[SCENE_FPS] = 0;
+    selection[CUTSCENE] = CUT_ZOOM;
     assert(save_options("build/test.cfg"));
     defaults();
     assert(load_options("build/test.cfg") && setting(VIEW) == VITA_FULL);
     assert(setting(SHOW_FPS)==2);
     assert(setting(OUTPUT_FPS)==30 && !setting(STEADY) && !setting(ANTIALIAS));
+    assert(!setting(SCENE_FPS) && setting(CUTSCENE)==CUT_ZOOM);
     FILE *f = fopen("build/test.cfg","wb");
     assert(f);
     fputs("1\n1\n0\n4\n0\n0\n2\n0\n0\n",f); // Older settings: explicit Original and wobble off
     fclose(f);
     assert(load_options("build/test.cfg") && setting(ANTIALIAS));
+    assert(setting(SCENE_FPS)==30 && setting(CUTSCENE)==CUT_EXPANDED);
     assert(setting(VIEW)==WIDE && !setting(OUTPUT_FPS) && !setting(STEADY));
     f = fopen("build/test.cfg","wb");
     assert(f);

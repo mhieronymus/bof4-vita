@@ -1,5 +1,5 @@
 diff --git a/frontend/libretro.c b/frontend/libretro.c
-index b5e9f53..6a356b1 100644
+index b5e9f53..1d4a43b 100644
 --- a/frontend/libretro.c
 +++ b/frontend/libretro.c
 @@ -21,6 +21,7 @@
@@ -19,7 +19,15 @@ index b5e9f53..6a356b1 100644
  
  //Dummy functions
  bool retro_load_game_special(unsigned game_type, const struct retro_game_info *info, size_t num_info) { return false; }
-@@ -456,6 +457,10 @@ static void vout_flip(const void *vram_, int vram_ofs, int bgr24,
+@@ -437,6 +438,7 @@ static void vout_flip(const void *vram_, int vram_ofs, int bgr24,
+    int port = 0, hwrapped;
+    int sstride = 2048;
+ 
++   bof_zoom_y = -1;
+    if (vram == NULL || dims_changed || (in_enable_crosshair[0] + in_enable_crosshair[1]) > 0)
+    {
+       unsigned char *dest2 = dest;
+@@ -456,6 +458,12 @@ static void vout_flip(const void *vram_, int vram_ofs, int bgr24,
        h /= 2;
     }
     h = min(h, vout_height);
@@ -27,10 +35,12 @@ index b5e9f53..6a356b1 100644
 +   // cached 16-bit scanout before conversion, never read it back from GXM.
 +   bof_cinematic = !bgr24 && enhres && !x && !y &&
 +      letterboxed(vram + vram_ofs, w_blit, h, sstride);
++   if (!bgr24 && !x && !y && bof_cutscene)
++      bof_zoom_y = zoom_top(vram + vram_ofs, w_blit, h, sstride);
     dest += x * bytes_pp + y * dstride;
  
     for (h1 = h; h1-- > 0; dest += dstride) {
-@@ -677,8 +682,9 @@ static psx_map_t custom_psx_maps[] = {
+@@ -677,8 +685,9 @@ static psx_map_t custom_psx_maps[] = {
     { NULL, 0x080000, MAP_TAG_OTHER },
     { NULL, 0x010000, MAP_TAG_OTHER },
     { NULL, 0x201000, MAP_TAG_VRAM },
@@ -41,7 +51,7 @@ index b5e9f53..6a356b1 100644
  };
  
  static int init_vita_mmap()
-@@ -2198,6 +2204,8 @@ bool retro_load_game(const struct retro_game_info *info)
+@@ -2198,6 +2207,8 @@ bool retro_load_game(const struct retro_game_info *info)
        Config.PsxType = PSX_TYPE_NTSC;
     }
  
@@ -50,6 +60,21 @@ index b5e9f53..6a356b1 100644
     load_memcards();
     plugin_call_rearmed_cbs();
     SysReset();
+@@ -3519,6 +3530,14 @@ static void prepare_bios(enum bios_mode mode);
+ 
+ void retro_run(void)
+ {
++   // Only the resident tile/model blocks change. Cover both disc layouts
++   // and keep the rest of the cache warm across script and map changes.
++   static bool previous_scene;
++   if (previous_scene != bof_scene_30) {
++      previous_scene = bof_scene_30;
++      new_dynarec_invalidate_range(0x80141000u, 0x8014a000u);
++   }
++
+    //SysReset must be run while core is running,Not in menu (Locks up Retroarch)
+    if (reset_pending)
+    {
 diff --git a/libpcsxcore/gte.c b/libpcsxcore/gte.c
 index ee088bb..cb3c769 100644
 --- a/libpcsxcore/gte.c
@@ -104,7 +129,7 @@ index ee088bb..cb3c769 100644
  
  	gteMAC1 = mac1;
 diff --git a/libpcsxcore/new_dynarec/assem_arm.c b/libpcsxcore/new_dynarec/assem_arm.c
-index 6719602..97681b3 100644
+index 6719602..dc1bab9 100644
 --- a/libpcsxcore/new_dynarec/assem_arm.c
 +++ b/libpcsxcore/new_dynarec/assem_arm.c
 @@ -261,10 +261,21 @@ static void genimm_checked(u_int imm,u_int *encoded)
@@ -134,7 +159,7 @@ index 6719602..97681b3 100644
  #endif // HAVE_ARMV5
        case GTEOP_RTPS:
 -        if (shift && !lm) {
-+        if (shift && !lm && !setting(STEADY)) {
++        if (shift && !lm && (scene_geometry(st->start) || !setting(STEADY))) {
  #if defined(__ARM_NEON__)
            handler = need_flags ? gteRTPS_sf1lm0_neon : gteRTPS_sf1lm0_nf_neon;
  #elif defined(HAVE_ARMV5)
@@ -143,12 +168,12 @@ index 6719602..97681b3 100644
          goto do_handler;
        case GTEOP_RTPT:
 -        if (shift && !lm) {
-+        if (shift && !lm && !setting(STEADY)) {
++        if (shift && !lm && (scene_geometry(st->start) || !setting(STEADY))) {
  #if defined(__ARM_NEON__)
            handler = need_flags ? gteRTPT_sf1lm0_neon : gteRTPT_sf1lm0_nf_neon;
  #elif defined(HAVE_ARMV5)
 diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
-index d5dfb73..b2a4a85 100644
+index d5dfb73..21961f8 100644
 --- a/libpcsxcore/new_dynarec/new_dynarec.c
 +++ b/libpcsxcore/new_dynarec/new_dynarec.c
 @@ -42,6 +42,7 @@ static Jit g_jit;
@@ -159,7 +184,27 @@ index d5dfb73..b2a4a85 100644
  #include "../psxcounters.h"
  #include "../gte.h"
  #include "emu_if.h" // emulator interface
-@@ -4570,10 +4571,28 @@ static void hlecall_assemble(struct compile_state *st, int i,
+@@ -242,7 +243,7 @@ struct block_info
+   u_int tc_len;
+   u_int reg_sv_flags; // bit0: no_save, else scratchpad val
+   u_short jump_out_cnt;
+-  u_short unused;
++  u_short scene_geometry;
+   u_char is_dirty;
+   u_char inv_near_misses;
+   u_short jump_in_cnt;
+@@ -1033,7 +1034,9 @@ static void *try_restore_block(u_int vaddr, u_int start_page, u_int end_page)
+         continue;
+       assert(block->source && block->copy);
+       stat_inc(stat_restore_compares);
+-      if (memcmp(block->source, block->copy, block->len))
++      // Geometry timing and the GTE handler can differ with identical RAM.
++      if (block->scene_geometry != scene_geometry(block->start) ||
++          memcmp(block->source, block->copy, block->len))
+         continue;
+ 
+       block->is_dirty = block->inv_near_misses = 0;
+@@ -4570,10 +4573,28 @@ static void hlecall_assemble(struct compile_state *st, int i,
    call_c_cpu_handler(st, i, i_regs, ccadj_, st->start + i*4+4, 1, hlefunc);
  }
  
@@ -189,7 +234,7 @@ index d5dfb73..b2a4a85 100644
  }
  
  static void speculate_mov(int rs,int rt)
-@@ -6718,6 +6737,9 @@ void new_dynarec_init(void)
+@@ -6718,6 +6739,9 @@ void new_dynarec_init(void)
    ret = sceKernelOpenVMDomain();
    if (ret)
      SysPrintf("sceKernelOpenVMDomain: %x\n", ret);
@@ -199,7 +244,17 @@ index d5dfb73..b2a4a85 100644
    #elif defined(_MSC_VER)
    ndrc = VirtualAlloc(NULL, sizeof(*ndrc), MEM_COMMIT | MEM_RESERVE,
      PAGE_EXECUTE_READWRITE);
-@@ -7435,7 +7457,7 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
+@@ -6930,7 +6954,8 @@ void new_dynarec_load_blocks(const void *save, int size)
+       if (!block->source) // hack block?
+         continue;
+       assert(block->source && block->copy);
+-      if (memcmp(block->source, block->copy, block->len)) {
++      if (block->scene_geometry != scene_geometry(block->start) ||
++          memcmp(block->source, block->copy, block->len)) {
+         invalidate_block(block);
+         block_clear_jump_outs(block, 1);
+         continue;
+@@ -7435,7 +7460,7 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
      unsigned int type, op, op2;
      u_int start = st->start;
  
@@ -208,7 +263,7 @@ index d5dfb73..b2a4a85 100644
      dops[i].is_ds = ds_next; ds_next = 0;
      type = dops[i].itype;
      op = dops[i].opcode;
-@@ -7533,6 +7555,8 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
+@@ -7533,6 +7558,8 @@ static noinline void pass1a_disassemble(struct compile_state *st, u_int pagelimi
          force_j_to_interpreter = 1;
        }
      }
@@ -217,8 +272,60 @@ index d5dfb73..b2a4a85 100644
      if (force_j_to_interpreter) {
        force_intcall(j);
        done = 2;
+@@ -9559,6 +9586,7 @@ static struct block_info *block_info_new(u_int start, u_int len,
+   assert(jump_out_count < 0x10000u);
+   block->source = source;
+   block->start = start;
++  block->scene_geometry = scene_geometry(start);
+   block->len = len;
+   block->jump_out_cnt = jump_out_count;
+   block->jump_in_cnt = jump_in_count;
+@@ -9695,7 +9723,9 @@ static int noinline new_recompile_block(u_int addr)
+     return 0;
+   }
+ 
+-  cycle_multiplier_active = get_cycle_multiplier();
++  // Give scripted tile and model passes more instructions per blank.
++  // Leave the script, CD, audio and interrupt handlers at normal cost.
++  cycle_multiplier_active = scene_geometry(st.start) ? 80 : get_cycle_multiplier();
+ 
+   st.source = get_source_start(st.start, &pagelimit);
+   if (st.source == NULL) {
+diff --git a/libpcsxcore/psxcounters.c b/libpcsxcore/psxcounters.c
+index 08c7e6e..2dd8a11 100644
+--- a/libpcsxcore/psxcounters.c
++++ b/libpcsxcore/psxcounters.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "psxcounters.h"
++#include "bof.h"
+ #include "psxevents.h"
+ #include "gpu.h"
+ 
+@@ -85,6 +86,10 @@ static u32 hsync_steps = 0;
+ static inline
+ u32 frameCycles(void)
+ {
++    // Shorten only the blank interval. The PAL disc, scanout and system
++    // clock (including the SPU sample rate) retain their original settings.
++    if (bof_scene_30)
++        return PSXCLK / 60;
+     int ff = Config.FractionalFramerate >= 0
+         ? Config.FractionalFramerate : Config.hacks.fractional_Framerate;
+     if (ff)
+@@ -411,7 +416,8 @@ void psxRcntUpdate()
+         if( hSyncCount >= HSyncTotal[Config.PsxType] )
+         {
+             u32 status, field = 0;
+-            rcnts[3].cycleStart += frameCycles();
++            // Use the period actually scheduled at the preceding vblank.
++            rcnts[3].cycleStart += rcnts[3].cycle;
+             hSyncCount = 0;
+             frame_counter++;
+ 
 diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu.c b/plugins/gpu_neon/psx_gpu/psx_gpu.c
-index 73ac6fd..6b2cb9e 100644
+index 73ac6fd..3e71faa 100644
 --- a/plugins/gpu_neon/psx_gpu/psx_gpu.c
 +++ b/plugins/gpu_neon/psx_gpu/psx_gpu.c
 @@ -2948,7 +2948,14 @@ static int prepare_triangle(psx_gpu_struct *psx_gpu, vertex_struct *vertexes,
@@ -237,7 +344,50 @@ index 73ac6fd..6b2cb9e 100644
    {
  #ifdef PROFILE
      trivial_rejects++;
-@@ -3108,7 +3115,8 @@ static void render_triangle_p(psx_gpu_struct *psx_gpu,
+@@ -3086,6 +3093,42 @@ void compute_all_gradients_enhanced(psx_gpu_struct * __restrict__ psx_gpu,
+ 
+ #endif
+ 
++#if defined(PCSX) && defined(__ARM_NEON)
++#include <arm_neon.h>
++// The golden halo adds the same gradient to red and green, leaving blue
++// alone. Use the rasterizer's exact fixed-point spans and edge masks but
++// blend them in place, avoiding a round trip through the block buffer.
++static noinline void blend_gold_spans(psx_gpu_struct *g)
++{
++  flush_render_block_buffer(g);
++  u32 dx = g->uvrg_dx.e[2];
++  uint32x4_t offsets = vld1q_u32(g->r_block_span.e);
++  for (int i = 0; i < g->num_spans; i++) {
++    edge_data_struct e = g->span_edge_data[i];
++    if (!e.num_blocks) continue;
++    u16 *dst = g->vram_out_ptr + e.y*1024 + e.left_x;
++    u32 start = g->span_uvrg_offset[i].e[2] + dx*e.left_x;
++    uint32x4_t r = vaddq_u32(offsets, vdupq_n_u32(start));
++    for (int j = e.num_blocks; j; j--, dst += 8) {
++      uint16x8_t p = vld1q_u16(dst);
++      uint16x8_t k = vcombine_u16(vshrn_n_u32(r, 16),
++          vshrn_n_u32(vaddq_u32(r, vdupq_n_u32(dx*4)), 16));
++      r = vaddq_u32(r, vdupq_n_u32(dx*8));
++      k = vandq_u16(vshrq_n_u16(k, 3), vdupq_n_u16(31));
++      uint16x8_t red = vaddq_u16(vandq_u16(p, vdupq_n_u16(31)), k);
++      uint16x8_t green = vaddq_u16(vandq_u16(p, vdupq_n_u16(992)), vshlq_n_u16(k, 5));
++      uint16x8_t out = vorrq_u16(vminq_u16(red, vdupq_n_u16(31)),
++                                 vminq_u16(green, vdupq_n_u16(992)));
++      out = vorrq_u16(out, vorrq_u16(vandq_u16(p, vdupq_n_u16(0x7c00)),
++                                     vdupq_n_u16(g->mask_msb)));
++      if (j == 1)
++        out = vbslq_u16(vtstq_u16(vdupq_n_u16(e.right_mask), vld1q_u16(g->test_mask.e)), p, out);
++      vst1q_u16(dst, out);
++    }
++  }
++}
++#endif
++
+ static void render_triangle_p(psx_gpu_struct *psx_gpu,
+  vertex_struct *vertex_ptrs[3], u32 flags)
+ {
+@@ -3108,7 +3151,8 @@ static void render_triangle_p(psx_gpu_struct *psx_gpu,
    __asm__ __volatile__("vstmia %0, {q4-q7}" :: "r"(psx_gpu->saved_q4_q7) : "memory");
  #endif
  
@@ -247,7 +397,26 @@ index 73ac6fd..6b2cb9e 100644
      compute_all_gradients_enhanced(psx_gpu, a, b, c);
    else
      compute_all_gradients(psx_gpu, a, b, c);
-@@ -4372,7 +4380,8 @@ void render_sprite(psx_gpu_struct *psx_gpu, s32 x, s32 y, u32 u, u32 v,
+@@ -3236,8 +3280,16 @@ static void render_triangle_p(psx_gpu_struct *psx_gpu,
+ 
+   psx_gpu->render_block_handler =
+    &(render_triangle_block_handlers[render_state]);
+-  ((setup_blocks_function_type *)psx_gpu->render_block_handler->setup_blocks)
+-   (psx_gpu);
++#if defined(PCSX) && defined(__ARM_NEON)
++  if (flags == 0x32 && bof_expand_scene && border.y &&
++      (psx_gpu->texture_settings & 0x60) == 0x20 &&
++      !(render_state & (RENDER_STATE_MASK_EVALUATE | RENDER_STATE_DITHER)) &&
++      a->r == a->g && b->r == b->g && c->r == c->g && !(a->b | b->b | c->b))
++    blend_gold_spans(psx_gpu);
++  else
++#endif
++    ((setup_blocks_function_type *)psx_gpu->render_block_handler->setup_blocks)
++     (psx_gpu);
+ 
+ #if defined(__arm__) && defined(NEON_BUILD) && !defined(SIMD_BUILD)
+   __asm__ __volatile__("vldmia %0, {q4-q7}" :: "r"(psx_gpu->saved_q4_q7));
+@@ -4372,7 +4424,8 @@ void render_sprite(psx_gpu_struct *psx_gpu, s32 x, s32 y, u32 u, u32 v,
    sprites++;
  #endif
  
@@ -258,7 +427,7 @@ index 73ac6fd..6b2cb9e 100644
    {
      *width = *height = 0;
 diff --git a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
-index bcf670e..a2cc8b4 100644
+index bcf670e..097a992 100644
 --- a/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 +++ b/plugins/gpu_neon/psx_gpu/psx_gpu_parse.c
 @@ -203,6 +203,7 @@ static void do_fill(psx_gpu_struct *psx_gpu, u32 x, u32 y,
@@ -269,7 +438,7 @@ index bcf670e..a2cc8b4 100644
    vertexes[vertex_number].x = sign_extend_11bit(list_s16[offset16]);           \
    vertexes[vertex_number].y = sign_extend_11bit(list_s16[(offset16) + 1]);     \
  
-@@ -911,7 +912,37 @@ static int select_enhancement_buf_index(psx_gpu_struct *psx_gpu, s32 x, s32 y)
+@@ -911,7 +912,38 @@ static int select_enhancement_buf_index(psx_gpu_struct *psx_gpu, s32 x, s32 y)
  }
  
  #define select_enhancement_buf_by_index(psx_gpu_, i_) \
@@ -280,6 +449,7 @@ index bcf670e..a2cc8b4 100644
 +// within one frame or discard writes to the game's real framebuffer.
 +static unsigned native_page[2];
 +static unsigned swirl_page[2];
++static unsigned bars_page[2];
 +static int native_center(psx_gpu_struct *g)
 +{
 +  int y = g->saved_viewport_start_y;
@@ -308,7 +478,7 @@ index bcf670e..a2cc8b4 100644
  
  static void *select_enhancement_buf_ptr(psx_gpu_struct *psx_gpu, s32 x, s32 y)
  {
-@@ -1041,6 +1072,32 @@ static int check_enhanced_range(psx_gpu_struct *psx_gpu, int x, int y)
+@@ -1041,6 +1073,32 @@ static int check_enhanced_range(psx_gpu_struct *psx_gpu, int x, int y)
    return 1;
  }
  
@@ -341,7 +511,7 @@ index bcf670e..a2cc8b4 100644
  static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
   vertex_struct *vertexes, u32 current_command)
  {
-@@ -1052,6 +1109,32 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
+@@ -1052,6 +1110,62 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
    if (!psx_gpu->hack_disable_main)
      render_triangle_p(psx_gpu, triangle.vertexes, current_command);
  
@@ -349,11 +519,13 @@ index bcf670e..a2cc8b4 100644
 +    // The native pass already covers the central rectangle. Only faces
 +    // which cross into the expanded margin need the second rasterization.
 +    int i, y = psx_gpu->saved_viewport_start_y;
++    int inset = bof_expand_scene ? 20 : 0;
 +    if (!border.x)
 +      return;
 +    for (i = 0; i < 3; i++)
 +      if ((unsigned)vertexes[i].x > 320 ||
-+          (border.y && (unsigned)(vertexes[i].y - y) > 240))
++          ((border.y || inset) &&
++           (unsigned)(vertexes[i].y - y - inset) > 240 - 2*inset))
 +        break;
 +    if (i == 3)
 +      return;
@@ -366,6 +538,34 @@ index bcf670e..a2cc8b4 100644
 +        vertexes[i].x += border.x;
 +        vertexes[i].y += border.y - y;
 +      }
++      // Large translucent gradients (e.g. the radial flash) are expensive
++      // to blend twice. Clip the second pass to the four visible strips.
++      if (bof_expand_scene && current_command == 0x32 &&
++          psx_gpu->triangle_area >= 4096) {
++        int top = min(vertexes[0].y, min(vertexes[1].y, vertexes[2].y));
++        int bottom = max(vertexes[0].y, max(vertexes[1].y, vertexes[2].y));
++        if (top < 36) {
++          psx_gpu->viewport_end_y = 35;
++          render_triangle_p(psx_gpu, triangle.vertexes, current_command);
++        }
++        if (bottom > 236) {
++          psx_gpu->viewport_start_y = 236;
++          psx_gpu->viewport_end_y = 271;
++          render_triangle_p(psx_gpu, triangle.vertexes, current_command);
++        }
++        psx_gpu->viewport_start_y = 36;
++        psx_gpu->viewport_end_y = 235;
++        if (triangle.vertexes[0]->x < 80) {
++          psx_gpu->viewport_end_x = 79;
++          render_triangle_p(psx_gpu, triangle.vertexes, current_command);
++        }
++        if (triangle.vertexes[2]->x > 400) {
++          psx_gpu->viewport_start_x = 400;
++          psx_gpu->viewport_end_x = 479;
++          render_triangle_p(psx_gpu, triangle.vertexes, current_command);
++        }
++        return;
++      }
 +      render_triangle_p(psx_gpu, triangle.vertexes, current_command);
 +      return;
 +    }
@@ -374,7 +574,7 @@ index bcf670e..a2cc8b4 100644
    if (!check_enhanced_range(psx_gpu, triangle.vertexes[0]->x,
          triangle.vertexes[2]->x))
      return;
-@@ -1061,10 +1144,97 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
+@@ -1061,10 +1175,127 @@ static void do_triangle_enhanced(psx_gpu_struct *psx_gpu,
  
    shift_vertices3(triangle.vertexes);
    shift_triangle_area();
@@ -469,18 +669,90 @@ index bcf670e..a2cc8b4 100644
 +    v[2].y = v[3].y = max(y+240, 240+border.y);
 +}
 +
++#ifdef __ARM_NEON
++#include <arm_neon.h>
++#endif
++
++// Flat, additive full-screen flashes have no texture or interpolants.
++// Saturate the three BGR555 components independently in scanline order.
++static void add_tint(u16 *dst, int w, int h, u32 rgb, u16 mask)
++{
++  unsigned rb = ((rgb >> 3) & 31) | ((rgb >> 9) & 0x7c00);
++  unsigned g = (rgb >> 6) & 0x3e0;
++  for (; h; h--, dst += 1024) {
++#ifdef __ARM_NEON
++    for (int x = 0; x < w; x += 8) {
++      uint16x8_t p = vld1q_u16(dst+x);
++      uint16x8_t a = vaddq_u16(vandq_u16(p, vdupq_n_u16(0x7c1f)), vdupq_n_u16(rb));
++      uint16x8_t b = vaddq_u16(vandq_u16(p, vdupq_n_u16(0x03e0)), vdupq_n_u16(g));
++      a = vreinterpretq_u16_u8(vminq_u8(vreinterpretq_u8_u16(a),
++                                   vreinterpretq_u8_u16(vdupq_n_u16(0x7c1f))));
++      b = vminq_u16(b, vdupq_n_u16(0x03e0));
++      vst1q_u16(dst+x, vorrq_u16(vorrq_u16(a,b), vdupq_n_u16(mask)));
++    }
++#else
++    for (int x = 0; x < w; x++) {
++      unsigned a = (dst[x] & 0x7c1f) + rb, b = (dst[x] & 0x3e0) + g;
++      dst[x] = mask | min(a & 255, 31) | min(a & 0xff00, 0x7c00) | min(b, 0x3e0);
++    }
++#endif
++  }
++}
++
  static void do_quad_enhanced(psx_gpu_struct *psx_gpu, vertex_struct *vertexes,
   u32 current_command)
  {
-@@ -1150,7 +1320,36 @@ static void do_sprite_enhanced(psx_gpu_struct *psx_gpu, int x, int y,
+@@ -1077,6 +1308,39 @@ static void do_quad_enhanced(psx_gpu_struct *psx_gpu, vertex_struct *vertexes,
+   do_triangle_enhanced(psx_gpu, &vertexes[1], current_command);
+ }
+ 
++// The moon and tomb use a separate two-piece cloud layer. Continue the
++// texture past the original edges, without scaling the moon or terrain.
++// Extra quads lie entirely outside the native viewport.
++static void extend_sky(psx_gpu_struct *psx_gpu, const vertex_struct *v)
++{
++  int top = v[0].y, bottom = v[2].y;
++  if (v[1].y != top || v[3].y != bottom || bottom <= top ||
++      v[0].x != v[2].x || v[1].x != v[3].x ||
++      !((v[0].x == 0 && v[1].x == 255) ||
++        (v[0].x == 255 && v[1].x == 320)))
++    return;
++  for (int row = -1; row <= 1; row++) {
++    if (row < 0 && (top > 0 || top <= -border.y || bottom < 16))
++      continue;
++    if (row > 0 && (bottom < 240 || bottom >= 240+border.y || top > 224))
++      continue;
++    for (int side = -1; side <= 1; side++) {
++      if ((!side && !row) || (side < 0 && v[0].x != 0))
++        continue;
++      vertex_struct tile[4] __attribute__((aligned(16)));
++      memcpy(tile, v, sizeof tile);
++      for (int i = 0; i < 4; i++) {
++        if (side < 0) tile[i].x = -v[i].x;
++        if (side > 0) tile[i].x = 640 - v[i].x;
++        if (row < 0) tile[i].y = 2*top - v[i].y;
++        if (row > 0) tile[i].y = 2*bottom - v[i].y;
++      }
++      do_quad_enhanced(psx_gpu, tile, 0x2e);
++      enhancement_disable();
++    }
++  }
++}
++
+ #if 0
+ 
+ #define fill_vertex(i, x_, y_, u_, v_, rgb_) \
+@@ -1149,8 +1413,38 @@ static void do_sprite_enhanced(psx_gpu_struct *psx_gpu, int x, int y,
+ {
    u32 flags = (cmd_rgb >> 24);
    u32 color = cmd_rgb & 0xffffff;
++  int inset = bof_expand_scene ? 20 : 0;
  
 -  render_sprite_4x(psx_gpu, x, y, u, v, w, h, flags, color);
 +  if (native_center(psx_gpu) && (!border.x ||
 +      ((flags & 4) && x >= 0 && x + w <= 320 &&
-+       (!border.y || (y >= psx_gpu->saved_viewport_start_y &&
-+                      y + h <= psx_gpu->saved_viewport_end_y + 1)))))
++       ((!border.y && !inset) || (y >= psx_gpu->saved_viewport_start_y + inset &&
++                      y + h <= psx_gpu->saved_viewport_end_y + 1 - inset)))))
 +    return;
 +
 +  if (expanded(psx_gpu)) {
@@ -510,13 +782,26 @@ index bcf670e..a2cc8b4 100644
  }
  #endif
  
-@@ -1223,6 +1422,18 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1168,6 +1462,11 @@ static void textured_sprite_enh(psx_gpu_struct *psx_gpu, const u32 *list,
+   render_sprite(psx_gpu, x, y, u, v, &width, &height, list[0] >> 24, list[0]);
+   gput_sum(*cpu_cycles_sum, *cpu_cycles, gput_sprite(width, height));
+ 
++  // The compass and field icons slide above y=0 to hide during scripts.
++  // Their last few rows would be visible in the extra 16 lines.
++  if (bof_expand_scene && (list[2] >> 17) == (0x3c48 >> 1) &&
++      y + height_b <= psx_gpu->saved_viewport_start_y)
++    return;
+   if (check_enhanced_range(psx_gpu, x, x + width))
+     do_sprite_enhanced(psx_gpu, x, y, u, v, width_b, height_b, list[0]);
+ }
+@@ -1223,6 +1522,19 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
  
          do_fill(psx_gpu, x, y, width, height, color);
  
 +        if (x == 0 && (y == 0 || y == 256) && width == 320 && height == 240) {
 +          unsigned use_native = __atomic_load_n(&bof_economy, __ATOMIC_RELAXED);
 +          __atomic_store_n(&swirl_page[y >> 8], 0, __ATOMIC_RELAXED);
++          __atomic_store_n(&bars_page[y >> 8], 0, __ATOMIC_RELAXED);
 +          __atomic_store_n(&native_page[y >> 8], use_native, __ATOMIC_RELAXED);
 +          if (use_native && !border.x)
 +            break;
@@ -529,7 +814,7 @@ index bcf670e..a2cc8b4 100644
          i1 = select_enhancement_buf_index(psx_gpu, x, y);
          i2 = select_enhancement_buf_index(psx_gpu, x + width - 1, y + height - 1);
          if (i1 < 0 || i1 != i2) {
-@@ -1235,6 +1446,12 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1235,6 +1547,12 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          y <<= psx_gpu->enhancement_shift_y;
          width <<= psx_gpu->enhancement_shift_x;
          height <<= psx_gpu->enhancement_shift_y;
@@ -542,18 +827,36 @@ index bcf670e..a2cc8b4 100644
          render_block_fill_enh(psx_gpu, color, x, y, width, height);
          break;
        }
-@@ -1276,6 +1493,10 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1276,7 +1594,27 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          get_vertex_data_xy(2, 6);
          get_vertex_data_xy(3, 8);
  
+-        do_quad_enhanced(psx_gpu, vertexes, current_command);
 +        if (list[0] == 0x28000000 && expanded(psx_gpu))
 +          extend_exit_mask(vertexes);
 +        else if (current_command == 0x2a)
 +          extend_tint(psx_gpu, vertexes);
-         do_quad_enhanced(psx_gpu, vertexes, current_command);
++        if (current_command == 0x2a && bof_expand_scene && border.y &&
++            native_center(psx_gpu) && vertexes[0].x == -80 && vertexes[0].y == -16 &&
++            !list[1] && list[2] == 320 && list[3] == 0xf00000 && list[4] == 0xf00140 &&
++            (psx_gpu->texture_settings & 0x60) == 0x20 &&
++            !(psx_gpu->render_state_base & (RENDER_STATE_MASK_EVALUATE | RENDER_STATE_DITHER)) &&
++            !(psx_gpu->render_mode & RENDER_INTERLACE_ENABLED)) {
++          int y = psx_gpu->saved_viewport_start_y;
++          flush_render_block_buffer(psx_gpu);
++          invalidate_texture_cache_region(psx_gpu, 0, y, 319, y+239);
++          add_tint(psx_gpu->vram_ptr + y*1024, 320, 240, list[0], psx_gpu->mask_msb);
++          u16 *dst = margin[y >> 8][1];
++          add_tint(dst, 480, 36, list[0], psx_gpu->mask_msb);
++          add_tint(dst+236*1024, 480, 36, list[0], psx_gpu->mask_msb);
++          add_tint(dst+36*1024, 80, 200, list[0], psx_gpu->mask_msb);
++          add_tint(dst+36*1024+400, 80, 200, list[0], psx_gpu->mask_msb);
++        } else
++          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base());
          break;
-@@ -1285,7 +1506,19 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+       }
+@@ -1285,7 +1623,21 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[4] >> 16);
@@ -570,11 +873,45 @@ index bcf670e..a2cc8b4 100644
 +             psx_gpu->saved_viewport_start_y == 256))
 +          __atomic_store_n(&swirl_page[psx_gpu->saved_viewport_start_y >> 8],
 +                           1, __ATOMIC_RELAXED);
-+        if ((list[1] & 0x3800) != 0x1000 && !(psx_gpu->render_state_base & RENDER_STATE_DITHER) &&
++        int sky = bof_expand_scene && expanded(psx_gpu) && list[0] == 0x2e141414 &&
++                  (list[2] >> 16) == 0x3d80 && (list[4] >> 16) == 0xbd;
++        if (!sky && (list[1] & 0x3800) != 0x1000 && !(psx_gpu->render_state_base & RENDER_STATE_DITHER) &&
              (simplified_count = prim_try_simplify_quad_t(simplified_prim, list)))
          {
            for (i = 0; i < simplified_count; i++) {
-@@ -1340,7 +1573,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1304,7 +1656,30 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+         get_vertex_data_xy_uv(2, 10);  
+         get_vertex_data_xy_uv(3, 14);
+   
+-        do_quad_enhanced(psx_gpu, vertexes, current_command);
++        // The stationary sky uses a flat repeating texture on a freshly
++        // cleared page. Sample the native result once (including its mask
++        // bit) instead of blending another full page of identical texels.
++        if (sky && border.y && native_center(psx_gpu) &&
++            list[1] == (list[1] & 0xff) && list[5] == (0xf00000 | list[1]) &&
++            ((list[1] == 0 && list[3] == 255 && list[2] == 0x3d800000 &&
++              list[6] == 0xf000 && list[8] == 0xf0ff) ||
++             (list[1] == 255 && list[3] == 320 && list[2] == 0x3d8000ff &&
++              list[6] == 0xf0ff && list[8] == 0xf140))) {
++          do_quad(psx_gpu, vertexes, current_command);
++          if (!list[1]) {
++            int y = psx_gpu->saved_viewport_start_y;
++            flush_render_block_buffer(psx_gpu);
++            u16 color = psx_gpu->vram_ptr[y*1024];
++            u16 *dst = margin[y >> 8][1];
++            for (int j = 0; j < 272; j++)
++              for (int k = 0; k < 480; k++)
++                dst[j*1024+k] = color;
++          }
++        } else {
++          if (sky)
++            extend_sky(psx_gpu, vertexes);
++          do_quad_enhanced(psx_gpu, vertexes, current_command);
++        }
+         gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base_t());
+         break;
+       }
+@@ -1340,7 +1715,11 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
          get_vertex_data_xy_rgb(1, 4);
          get_vertex_data_xy_rgb(2, 8);
          get_vertex_data_xy_rgb(3, 12);
@@ -587,7 +924,7 @@ index bcf670e..a2cc8b4 100644
          do_quad_enhanced(psx_gpu, vertexes, current_command);
          gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base_g());
          break;
-@@ -1350,7 +1587,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+@@ -1350,7 +1729,7 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
        {
          u32 i, simplified_count;
          set_texture(psx_gpu, list[5] >> 16);
@@ -596,8 +933,49 @@ index bcf670e..a2cc8b4 100644
              (simplified_count = prim_try_simplify_quad_gt(simplified_prim, list)))
          {
            for (i = 0; i < simplified_count; i++) {
+@@ -1368,6 +1747,22 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+         get_vertex_data_xy_uv_rgb(2, 12);
+         get_vertex_data_xy_uv_rgb(3, 18);
+ 
++        // The entrance beam stops inside the top cinematic mask. Continue
++        // its upper edge into the revealed strip without moving the base.
++        // The animated texture alternates between u=8 and u=40.
++        u32 beam_u = list[8];
++        if (bof_expand_scene && expanded(psx_gpu) && current_command == 0x3e &&
++            (beam_u == 8 || beam_u == 40) && list[2] == 0x8000 + beam_u &&
++            list[5] == 0x01298030 + beam_u && list[11] == 48 + beam_u &&
++            (unsigned)vertexes[2].y < 20 && (unsigned)vertexes[3].y < 20 &&
++            vertexes[0].y > 20 && vertexes[1].y > 20) {
++          vertex_struct cap[4] __attribute__((aligned(16))) = {
++            vertexes[2], vertexes[3], vertexes[2], vertexes[3]
++          };
++          cap[2].y = cap[3].y = -border.y;
++          do_quad_enhanced(psx_gpu, cap, current_command);
++          enhancement_disable();
++        }
+         do_quad_enhanced(psx_gpu, vertexes, current_command);
+         gput_sum(cpu_cycles_sum, cpu_cycles, gput_quad_base_gt());
+         break;
+@@ -1510,6 +1905,17 @@ u32 gpu_parse_enhanced(psx_gpu_struct *psx_gpu, u32 *list, u32 size, u32 *ex_reg
+            current_command, list[0]);
+         gput_sum(cpu_cycles_sum, cpu_cycles, gput_sprite(width, height));
+ 
++        // Keep both black masks in VRAM for feedback. Only omit them
++        // from the second pass, on a complete field framebuffer.
++        if (bof_expand_scene && list[0] == 0x60000000 && list[2] == 0x00140140 &&
++            (list[1] == 0 || list[1] == 0x00dc0000) && expanded(psx_gpu) &&
++            !x && !psx_gpu->saved_viewport_start_x &&
++            (psx_gpu->offset_y == 0 || psx_gpu->offset_y == 256) &&
++            psx_gpu->offset_y == psx_gpu->saved_viewport_start_y) {
++          __atomic_fetch_or(&bars_page[psx_gpu->offset_y >> 8],
++                            list[1] ? 2 : 1, __ATOMIC_RELAXED);
++          break;
++        }
+         if (check_enhanced_range(psx_gpu, x, x + width)) {
+           width = list_s16[4] & 0x3FF;
+           height = list_s16[5] & 0x1FF;
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
-index a8e5e93..4a21236 100644
+index a8e5e93..aab6803 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c
 +++ b/plugins/gpu_neon/psx_gpu_if.c
 @@ -30,6 +30,11 @@ static int initialized;
@@ -612,16 +990,31 @@ index a8e5e93..4a21236 100644
  #include "psx_gpu/psx_gpu.c"
  #include "psx_gpu/psx_gpu_parse.c"
  
-@@ -52,7 +57,7 @@ int renderer_do_cmd_list(uint32_t *list, int count, uint32_t *ex_regs,
+@@ -52,7 +57,22 @@ int renderer_do_cmd_list(uint32_t *list, int count, uint32_t *ex_regs,
    return ret;
  }
  
 -#define ENHANCEMENT_BUF_SIZE (1024 * 1024 * 2 * 4 + 4096 * 2)
 +#define ENHANCEMENT_BUF_SIZE (1024 * 1152 * 2 * 4)
++
++// Both adaptive passes already render at 1x. Assemble the visible center
++// after scanout synchronization and let GXM do the final 2x scaling.
++const void *bof_scene_surface(int y)
++{
++  if ((y != 0 && y != 256) ||
++      !__atomic_load_n(&native_page[y >> 8], __ATOMIC_RELAXED) ||
++      __atomic_load_n(&bars_page[y >> 8], __ATOMIC_RELAXED) != 3 ||
++      __atomic_load_n(&swirl_page[y >> 8], __ATOMIC_RELAXED))
++    return NULL;
++  u16 *dst = margin[y >> 8][1];
++  for (int i = 20; i < 220; i++)
++    memcpy(dst + (i+16)*1024 + 80, gpu.vram + (y+i)*1024, 320*sizeof(u16));
++  return dst;
++}
  
  static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
   int *vram_h)
-@@ -61,6 +66,24 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
+@@ -61,6 +81,31 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
    if (ret == NULL)
      return NULL;
  
@@ -630,23 +1023,30 @@ index a8e5e93..4a21236 100644
 +  int page = !*x && (*y == 0 || *y == 256) && *w == 320 && *h == 240;
 +  bof_swirl = page && border.x &&
 +    __atomic_load_n(&swirl_page[*y >> 8], __ATOMIC_RELAXED);
++  bof_unmasked = page && bof_expand_scene && !bof_swirl &&
++    __atomic_load_n(&bars_page[*y >> 8], __ATOMIC_RELAXED) == 3;
 +  if (page && (bof_swirl ||
 +      __atomic_load_n(&native_page[*y >> 8], __ATOMIC_RELAXED))) {
++    // At a masked page, the second pass also holds the scenery and
++    // dialogue under the bars. Copy only the interior from native VRAM.
++    int inset = bof_unmasked ? 20 : 0;
 +    if (border.y && !bof_swirl) {
 +      u16 *src = margin[*y >> 8][1];
 +      u16 *dst = ret + *y * 2048 - 32*1024 - 160;
-+      scale2x_tiles8(dst, src, 60, 16);
-+      scale2x_tiles8(dst + 512*1024, src + 256*1024, 60, 16);
++      int bottom = 256 - inset;
++      scale2x_tiles8(dst, src, 60, 16 + inset);
++      scale2x_tiles8(dst + bottom*2048, src + bottom*1024, 60, 16 + inset);
 +      scale2x_tiles8(dst + 32*1024, src + 16*1024, 10, 240);
 +      scale2x_tiles8(dst + 32*1024 + 800, src + 16*1024 + 400, 10, 240);
 +    }
-+    scale2x_tiles8(ret + *y * 2048, gpu.vram + *y * 1024, 40, 240);
++    scale2x_tiles8(ret + (*y + inset) * 2048, gpu.vram + (*y + inset) * 1024,
++                   40, 240 - 2*inset);
 +  }
 +
    *x <<= egpu.enhancement_shift_x;
    *y <<= egpu.enhancement_shift_y;
    *w <<= egpu.enhancement_shift_x;
-@@ -81,7 +104,7 @@ static void map_enhancement_buffer(void)
+@@ -81,7 +126,7 @@ static void map_enhancement_buffer(void)
      gpu.get_enhancement_bufer = NULL;
    }
    else {
@@ -655,7 +1055,7 @@ index a8e5e93..4a21236 100644
      gpu.get_enhancement_bufer = get_enhancement_bufer;
    }
  }
-@@ -102,7 +125,7 @@ int renderer_init(void)
+@@ -102,7 +147,7 @@ int renderer_init(void)
  void renderer_finish(void)
  {
    if (egpu.enhancement_buf_ptr != NULL) {
@@ -720,10 +1120,10 @@ index b3c2c8a..bf437d9 100644
    return 0;
  }
 diff --git a/plugins/gpulib/vout_pl.c b/plugins/gpulib/vout_pl.c
-index feb6389..bf514ef 100644
+index feb6389..db479ab 100644
 --- a/plugins/gpulib/vout_pl.c
 +++ b/plugins/gpulib/vout_pl.c
-@@ -11,6 +11,7 @@
+@@ -11,10 +11,20 @@
  
  #include <string.h>
  #include "gpu.h"
@@ -731,18 +1131,48 @@ index feb6389..bf514ef 100644
  #include "../../frontend/plugin_lib.h"
  
  static const struct rearmed_cbs *cbs;
-@@ -50,6 +51,10 @@ static void check_mode_change(struct psx_gpu *gpu, int force)
-     if (gpu->state.enhancement_active) {
+ 
++// Scripted scenes show the native VRAM page with no margins.
++// Let GXM scale it once, skipping the 2x copy and 3/4 of the RGB conversion.
++static int native_scene(const struct psx_gpu *gpu)
++{
++  return bof_scene_30 && !border.x && gpu->screen.hres == 320 &&
++    gpu->screen.vres == 240 && gpu->screen.w == 320 && gpu->screen.h == 240 &&
++    !gpu->screen.x && !gpu->screen.y;
++}
++
+ int vout_init(void)
+ {
+   return 0;
+@@ -25,7 +35,7 @@ int vout_finish(void)
+   return 0;
+ }
+ 
+-static void check_mode_change(struct psx_gpu *gpu, int force)
++static void check_mode_change(struct psx_gpu *gpu, int force, int scene_surface)
+ {
+   int w = gpu->screen.hres;
+   int h = gpu->screen.vres;
+@@ -47,9 +57,17 @@ static void check_mode_change(struct psx_gpu *gpu, int force)
+       (!sy || (h <= 256 &&
+        gpu->screen.src_y < (512 - 256/2) && gpu->state.src_y_old < (512 - 256/2)));
+     gpu->state.src_y_old = gpu->screen.src_y;
+-    if (gpu->state.enhancement_active) {
++    if (gpu->state.enhancement_active && !native_scene(gpu)) {
        w_out <<= sx;
        h_out <<= sy;
 +      if (w_out == 640 && h_out == 480 && sx && sy) {
 +        w_out += 4 * border.x;
 +        h_out += 4 * border.y;
++        if (scene_surface) {
++          w_out /= 2;
++          h_out /= 2;
++        }
 +      }
      }
    }
    if (gpu->status & PSX_GPU_STATUS_RGB24) {
-@@ -73,6 +78,7 @@ static void check_mode_change(struct psx_gpu *gpu, int force)
+@@ -73,6 +91,7 @@ static void check_mode_change(struct psx_gpu *gpu, int force)
  
  int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
  {
@@ -750,7 +1180,34 @@ index feb6389..bf514ef 100644
    int bpp = (gpu->status & PSX_GPU_STATUS_RGB24) ? 24 : 16;
    uint8_t *vram = (uint8_t *)gpu->vram;
    int x = gpu->screen.x;
-@@ -103,6 +109,14 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
+@@ -93,8 +112,24 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
+   if (w <= 0 || h <= 0)
+     return 0;
+ 
+-  check_mode_change(gpu, 0);
+-  if (gpu->state.enhancement_active) {
++  extern const void *bof_scene_surface(int y);
++  const void *surface = NULL;
++  if (bof_expand_scene && border.y && bpp == 16 &&
++      gpu->state.enhancement_active && gpu->state.enhancement_was_active &&
++      !src_x && !x && !y && w == 320 && h == 240 &&
++      gpu->screen.hres == 320 && gpu->screen.vres == 240)
++    surface = bof_scene_surface(src_y);
++  check_mode_change(gpu, 0, surface != NULL);
++  bof_unmasked = surface != NULL;
++  if (surface) {
++    bof_swirl = false;
++    cbs->pl_vout_flip(surface, 0, 0, 0, 0, 480, 272, gpu->state.dims_changed);
++    gpu->state.dims_changed = 0;
++    return 1;
++  }
++  if (native_scene(gpu))
++    bof_swirl = false;
++  else if (gpu->state.enhancement_active) {
+     if (!gpu->state.enhancement_was_active)
+       return 0; // buffer not ready yet
+     vram = gpu->get_enhancement_bufer(&src_x, &src_y, &w, &h, &vram_h);
+@@ -103,6 +138,14 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
      x <<= gpu_enhancement_shift_x(gpu);
      y <<= gpu_enhancement_shift_y(gpu);
      src_x2 <<= gpu_enhancement_shift_x(gpu);
@@ -765,3 +1222,23 @@ index feb6389..bf514ef 100644
    }
  
    // gpu_unai skips drawing odd lines
+@@ -123,8 +166,8 @@ void vout_blank(struct psx_gpu *gpu)
+   int w = gpu->screen.hres;
+   int h = gpu->screen.vres;
+ 
+-  check_mode_change(gpu, 0);
+-  if (gpu->state.enhancement_active) {
++  check_mode_change(gpu, 0, 0);
++  if (gpu->state.enhancement_active && !native_scene(gpu)) {
+     w <<= gpu_enhancement_shift_x(gpu);
+     h <<= gpu_enhancement_shift_y(gpu);
+   }
+@@ -137,7 +180,7 @@ long GPUopen(unsigned long *disp, char *cap, char *cfg)
+   gpu.frameskip.frame_ready = 1;
+ 
+   cbs->pl_vout_open();
+-  check_mode_change(&gpu, 1);
++  check_mode_change(&gpu, 1, 0);
+   vout_update(&gpu, gpu.screen.src_x, gpu.screen.src_y);
+   return 0;
+ }

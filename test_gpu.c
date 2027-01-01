@@ -9,21 +9,22 @@
 struct psx_gpu gpu;
 const unsigned char cmd_lengths[256] = {
     [2]=2, [0x20]=3, [0x25]=6, [0x28]=4, [0x2a]=4, [0x2e]=8,
-    [0x3a]=7, [0x60]=2, [0x62]=2, [0x65]=3
+    [0x32]=5, [0x3a]=7, [0x3e]=11, [0x60]=2, [0x62]=2, [0x65]=3
 };
 void SysPrintf(const char *fmt, ...) { (void)fmt; }
 static unsigned short *pixels;
 static int out_w, out_h;
+static bool movie;
 
 static void mode(int w, int h, int rw, int rh, int bpp) {
-    assert(rw == 320 && rh == 240 && bpp == 16);
+    assert(rw == 320 && rh == 240 && bpp == (movie ? 24 : 16));
     out_w = w;
     out_h = h;
 }
 
 static void flip(const void *src, int offset, int rgb24, int x, int y, int w, int h, int change) {
     (void)change;
-    assert(!rgb24 && !x && !y && w == out_w && h == out_h);
+    assert(!!rgb24 == movie && !x && !y && w == out_w && h == out_h);
     pixels = (unsigned short *)src + offset/2;
 }
 
@@ -37,6 +38,105 @@ static void submit(uint32_t *cmds, int n) {
 
 #define XY(x,y) ((uint16_t)(x) | ((uint32_t)(uint16_t)(y)<<16))
 #define PIXEL(px,py) pixels[2*((px)+border.x) + 2048*((py)+border.y)]
+static void check_cutscene(int base) {
+    uint32_t field[] = {
+        0x020000ff, XY(0,base), XY(320,240),
+        0x2800ff00, XY(40,6), XY(120,6), XY(40,234), XY(120,234),
+    };
+    uint32_t masks[] = {
+        0x60000000, XY(0,0), XY(320,20),
+        0x60000000, XY(0,220), XY(320,20),
+        0x60ff0000, XY(48,216), XY(64,8)
+    };
+    bof_expand_scene = !!border.x;
+    submit(field,8);
+    submit(masks,3);
+    assert(vout_update(&gpu,0,base) && !bof_unmasked);
+    // On the next page, send the pair in separate DMA packets before flip.
+    submit(field,8);
+    submit(masks,3);
+    submit(masks+3,6);
+    assert(vout_update(&gpu,0,base) && bof_unmasked == !!border.x);
+    bool small = border.y && bof_economy;
+    assert(!small || (out_w == 480 && out_h == 272));
+    // Both mask strips are still black on the actual framebuffer.
+    for (int y=0; y<240; y++) {
+        int masked = y < 20 || y >= 220;
+        int text = y >= 216 && y < 224;
+        uint16_t color = y >= 6 && y < 234 ? 0x03e0 : 31;
+        uint16_t native = text ? 0x7c00 : masked ? 0 : color;
+        assert(gpu.vram[(base+y)*1024+80] == native);
+        uint16_t visible = small ? pixels[(y+16)*1024+160] : PIXEL(80,y);
+        assert(visible == (border.x && !text ? color : native));
+    }
+    submit(field,8);
+    assert(vout_update(&gpu,0,base) && !bof_unmasked);
+    bof_expand_scene = false;
+    submit(masks,9);
+    assert(vout_update(&gpu,0,base) && !bof_unmasked);
+    assert(!PIXEL(80,10) && !PIXEL(80,230));
+}
+
+static void check_flash(int base) {
+    // Compare the clipped radial gradient and saturated flash with the
+    // generic triangle path, including the native page's mask bits.
+    uint32_t flash[] = {
+        0x02e85008, XY(0,base), XY(320,240), 0xe1000020,
+        0x32002020, XY(184,80), 0, XY(-60,-32), 0, XY(-60,290),
+        0x32002020, XY(184,80), 0, XY(420,290), 0, XY(420,-32),
+        0x32002020, XY(184,80), 0, XY(420,-32), 0, XY(-60,-32),
+        0x32002020, XY(184,80), 0, XY(-60,290), 0, XY(420,290),
+        0x2a385878, XY(0,0), XY(320,0), XY(0,240), XY(320,240)
+    };
+    static uint16_t ref[272][480];
+    for (int mask=0; mask<=1; mask++) {
+        uint32_t set = 0xe6000000 | mask;
+        submit(&set,1);
+        for (int fast=0; fast<=1; fast++) {
+            bof_expand_scene = fast;
+            submit(flash,sizeof flash/4);
+            assert(vout_update(&gpu,0,base));
+            for (int y=0; y<272; y++)
+                for (int x=0; x<480; x++) {
+                    uint16_t val = pixels[2048*y+2*x];
+                    if (fast) assert(val == ref[y][x]);
+                    else ref[y][x] = val;
+                }
+        }
+    }
+    uint32_t reset = 0xe6000000;
+    submit(&reset,1);
+    // Both alternating texture coordinates must reach the top. Leave
+    // unrelated quads alone, even at the same screen coordinates.
+    for (int y=0; y<=128; y++)
+        for (int x=576; x<672; x++) gpu.vram[y*1024+x] = 0x7fff;
+    for (unsigned u=8; u<=40; u+=16) {
+        uint32_t beam[] = {
+            0x02000000, XY(0,base), XY(320,240),
+            0x3e808080, XY(150,90), 0x8000+u,
+            0x00808080, XY(170,90), 0x01298030+u,
+            0x00787878, XY(150,13), u,
+            0x00787878, XY(170,13), u+48,
+            0x60000000, XY(0,0), XY(320,20),
+            0x60000000, XY(0,220), XY(320,20)
+        };
+        submit(beam,sizeof beam/4);
+        assert(vout_update(&gpu,0,base) && bof_unmasked);
+        assert(!gpu.vram[base*1024+160]);
+        assert(!!pixels[240] == (u != 24));
+        assert(pixels[60*1024+240]);
+    }
+    // A movie may replace a masked scene on the same display page.
+    movie = true;
+    gpu.status |= PSX_GPU_STATUS_RGB24;
+    assert(vout_update(&gpu,0,base) && !bof_unmasked);
+    assert(out_w == 320 && out_h == 240 && pixels == gpu.vram + base*1024);
+    movie = false;
+    gpu.status &= ~PSX_GPU_STATUS_RGB24;
+    assert(vout_update(&gpu,0,base) && bof_unmasked);
+    bof_expand_scene = false;
+}
+
 static void check_effects(int base) {
     // Cliff: a moving additive layer and a fixed subtractive night tint.
     uint32_t night[] = {
@@ -188,6 +288,16 @@ static void exercise(int view, int base) {
     assert(PIXEL(150,92)==(bof_economy ? 31 : 0));
     assert(*(&PIXEL(150,92)+1)==31);
     check_effects(base);
+    if (border.y && bof_economy) check_flash(base);
+    check_cutscene(base);
+    if (bof_economy && !border.x) {
+        bof_scene_30 = true;
+        assert(vout_update(&gpu,0,base));
+        assert(out_w == 320 && out_h == 240 && pixels == gpu.vram + base*1024);
+        bof_scene_30 = false;
+        assert(vout_update(&gpu,0,base));
+        assert(out_w == 640 && out_h == 480);
+    }
 }
 
 int main(void) {

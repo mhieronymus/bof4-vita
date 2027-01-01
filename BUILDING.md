@@ -27,8 +27,8 @@ memory cards, and backups outside `build/`.**
 
 | Command | Requirements | Coverage |
 | --- | --- | --- |
-| `make test` | Host C compiler | Options migration, blend weights, projection tracking, audio buffering, region-specific gameplay hooks, and camera bounds |
-| `make test-gpu` | x86-64 Linux, SSSE3, host C compiler, Git | Patched GPU parser, both framebuffer pages, three views, half-pixel edges, fades, night tints, battle transition, and VRAM feedback |
+| `make test` | Host C compiler | Options migration, scene detection, dialogue-aware zoom, blend weights, projection tracking, audio buffering, region-specific gameplay hooks, and camera bounds |
+| `make test-gpu` | x86-64 Linux, SSSE3, host C compiler, Git | Both framebuffer pages, three views, half-pixel edges, cinematic masks, beam and flash, fades, night tints, battle transition, and VRAM feedback |
 | `make test-arm` | VitaSDK, Zig 0.14.1, `qemu-arm` | NEON rendering, ARM recompiler calls, code invalidation, and initialization with reused memory |
 
 `test-gpu` fetches the pinned source on its first run. `test-arm` links
@@ -42,9 +42,10 @@ For an optional 1,800-tick startup test using your own European disc:
 make test-arm-disc CUE="/absolute/path/to/Breath of Fire IV.cue"
 ```
 
-This selects New Game and checks that the first field loads with the GPU
-worker active. Test cards go to `build/arm-save/`. The ARM harness does
-not exercise SDL presentation or measure Vita speed.
+This selects New Game, checks the first sand flier scene uses the original
+framing with the GPU worker active, then switches scene timing repeatedly
+and checks the audio sample count. Test cards go to `build/arm-save/`.
+The ARM harness does not exercise SDL presentation or measure Vita speed.
 
 For hardware testing, back up your saves first. Check camera turns, a
 field exit, the world map, a battle and its reward totals, and a save/load
@@ -60,11 +61,21 @@ For the early European scenes, check these points with Detailed FPS on:
   command menu. Both the blue spiral and the green initiative variant
   should cover the full game image. The selected view should return
   with the battle UI centered.
-- Watch the camera move from camp to the moon. Check for bright strips at
-  the sides and for a horizontal break in the night tint.
-- Watch Fou-Lu’s entrance. Check speed and audio during the pan and flash,
-  then check that the expanded view returns when movement is enabled.
-  The tomb pan often produces one picture every three emulated ticks.
+- Set Display to Vita and **Cutscene display** to **Expanded**. Start a new
+  game and check that the night and day sand flier shots keep their 4:3
+  framing, with no gaps on the horizon. Load a Cliff save and watch the
+  camera move from camp to the moon and the tomb. Look for side strips,
+  horizontal masks, a stray compass at the top or a change in framing
+  while the moon stays on screen. The flash should cover all four corners,
+  and the light beam should reach the top. Check upper and lower dialogue.
+  Repeat with Original (4:3 with masks) and Zoom (full screen, cropped).
+  Check that all three return to the selected view when control resumes.
+- With **Scenes / Fou-Lu FPS** set to **30**, check `GAME`, `OUT`, speed
+  and `GAPS` during the tomb pan, flash, dialogue and return to control.
+  Walk back and forth for at least 20 seconds in the expanded view. The
+  target is 30 source pictures per second during both the pan and movement.
+  Repeat with Original: on PAL, dense geometry can take three of the
+  50 video ticks per second for each picture (about 17 FPS).
 
 ## Source map
 

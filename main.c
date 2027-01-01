@@ -48,6 +48,7 @@ static bool playing;
 static unsigned width, height, pad;
 static int rate = 1;
 static bool changed, dirty, cinematic, swirl;
+static int zoom_y = -1;
 static FILE *boot_log;
 
 static void log_boot(enum retro_log_level level, const char *fmt, ...) {
@@ -159,7 +160,9 @@ static void finish_video(unsigned tick_us) {
     if (source_ticks < 10) source_ticks++;
     if (!src || !w || !h || w > 1024 || h > 544) return;
     bool transition = bof_swirl && (w == 848 || w == 960) && h >= 480;
-    bool bars = !transition && (direct ? bof_cinematic : letterboxed(src,w,h,pending.pitch));
+    bool bars = !transition && !bof_unmasked &&
+                (direct ? bof_cinematic : letterboxed(src,w,h,pending.pitch));
+    int crop_y = transition ? -1 : bof_zoom_y;
     if (w != width || h != height || !texture) {
         discard_history();
         SDL_DestroyTexture(texture);
@@ -168,8 +171,10 @@ static void finish_video(unsigned tick_us) {
         dest = texture = new_texture();
     }
     if (!dest || (!direct && SDL_UpdateTexture(dest,NULL,src,pending.pitch))) return;
-    history = output && dest == spare && bars == cinematic &&
-              transition == swirl && w >= 640 && h >= 480;
+    history = output && dest == spare && bars == cinematic && crop_y == zoom_y &&
+              transition == swirl && ((w >= 640 && h >= 480) ||
+                                      (bof_scene_30 && w == 320 && h == 240) ||
+                                      (bof_unmasked && w == 480 && h == 272));
     if (output && dest == spare) {
         spare = previous;
         previous = texture;
@@ -179,6 +184,7 @@ static void finish_video(unsigned tick_us) {
     picture_span = source_ticks*tick_us;
     source_ticks = 0;
     cinematic = bars;
+    zoom_y = crop_y;
     swirl = transition;
     dirty = true;
 }
@@ -208,13 +214,15 @@ static void draw_game(unsigned alpha) {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     if (!texture) return;
-    int w = !cinematic && (width == 848 || width == 960) ? 960 : 726;
+    bool expanded = width == 848 || width == 960 || (width == 480 && height == 272);
+    int w = zoom_y >= 0 || (!cinematic && expanded) ? 960 : 726;
     SDL_Rect original = {((int)width-640)/2, ((int)height-480)/2, 640, 480};
     // The rotating feedback image has no scenery outside the PS1 page.
     // Inset far enough to avoid its uncovered corners at maximum rotation.
     SDL_Rect spin = {((int)width-560)/2, ((int)height-318)/2, 560, 318};
     SDL_FRect dst = {(960-w)/2, 0, w, 544};
-    const SDL_Rect *crop = swirl ? &spin : cinematic ? &original : NULL;
+    SDL_Rect closeup = {0, zoom_y, width, (width*544+480)/960};
+    const SDL_Rect *crop = swirl ? &spin : zoom_y >= 0 ? &closeup : cinematic ? &original : NULL;
     if (alpha < 255) draw_picture(previous,crop,dst,255);
     draw_picture(texture,crop,dst,alpha);
 }
@@ -325,7 +333,7 @@ static void text(int x, int y, int scale, const char *s, unsigned rgb) {
 
 typedef struct {
     uint64_t start;
-    unsigned ticks, pictures, fps, percent, presents, out_fps;
+    unsigned emulated_us, pictures, fps, percent, presents, out_fps;
 } Meter;
 
 static void draw_meter(const Meter *m) {
@@ -399,8 +407,8 @@ static bool menu(void) {
         box(86,44,788,4,0xeabd73);
         text(126,69,4,"BOF IV  /  OPTIONS",0xffdc9e);
         for (int i = 0; i < OPTION_COUNT; i++) {
-            int y = 113+i*31;
-            if (i == cursor) box(108,y-4,744,29,0x205261);
+            int y = 111+i*26;
+            if (i == cursor) box(108,y-2,744,25,0x205261);
             text(126,y,3,options[i].name,0xf6f3eb);
             const char *value = options[i].labels[selection[i]];
             text(828-18*(int)strlen(value),y,3,value,i == cursor ? 0xffdc9e : 0x9cdbda);
@@ -547,9 +555,9 @@ static int run(SceSize size, void *args) {
         uint8_t *ram = retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
         struct retro_system_av_info av;
         retro_get_system_av_info(&av);
-        unsigned frame_us = (unsigned)(1000000.0/av.timing.fps + 0.5);
+        unsigned disc_us = (unsigned)(1000000.0/av.timing.fps + 0.5);
         log_boot(RETRO_LOG_INFO,"CPU %d MHz, bus %d MHz, frame %u us, audio %u\n",
-                 scePowerGetArmClockFrequency(),scePowerGetBusClockFrequency(),frame_us,audio);
+                 scePowerGetArmClockFrequency(),scePowerGetBusClockFrequency(),disc_us,audio);
         uint64_t next = 0, present = 0;
         uint64_t recover_until = 0;
         Meter meter = {0};
@@ -569,6 +577,7 @@ static int run(SceSize size, void *args) {
             held = open;
             if (open) pad &= ~chord;
             enum Transition transition = follow_mode(ram);
+            unsigned frame_us = bof_scene_30 ? 16667 : disc_us;
             int target = speed(c.rx > 210);
             if (target != rate) {
                 rate = target;
@@ -608,17 +617,17 @@ static int run(SceSize size, void *args) {
                 }
             }
             uint64_t now = sceKernelGetProcessTimeWide();
-            meter.ticks++;
+            meter.emulated_us += frame_us;
             uint64_t elapsed = now - meter.start;
             bool refresh = elapsed >= 1000000;
             if (refresh) {
                 meter.fps = (meter.pictures*1000000ULL + elapsed/2)/elapsed;
                 meter.out_fps = (meter.presents*1000000ULL + elapsed/2)/elapsed;
-                meter.percent = (meter.ticks*100ULL*frame_us + elapsed/2)/elapsed;
+                meter.percent = (meter.emulated_us*100ULL + elapsed/2)/elapsed;
                 log_boot(RETRO_LOG_INFO,"%u fps %u%% audio %u gaps %u\n",
                          meter.fps,meter.percent,queued,underruns);
                 meter.start = now;
-                meter.ticks = meter.pictures = meter.presents = 0;
+                meter.emulated_us = meter.pictures = meter.presents = 0;
             }
             if (!output && ((dirty && (rate == 1 || now >= present + 16000)) ||
                 (refresh && setting(SHOW_FPS)))) {

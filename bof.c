@@ -15,6 +15,9 @@ const Option options[] = {
     {"Output FPS", {"Original","25","30","60"}, {0,25,30,60}, 4, 3},
     {"Reduce wobble", {"Off","On"}, {0,1}, 2, 1},
     {"Anti-aliasing", {"Off","On"}, {0,1}, 2, 1},
+    {"Scenes / Fou-Lu FPS", {"Original","30"}, {0,30}, 2, 1},
+    {"Cutscene display", {"Original","Expanded","Zoom"},
+        {CUT_ORIGINAL,CUT_EXPANDED,CUT_ZOOM}, 3, CUT_EXPANDED},
 };
 int selection[OPTION_COUNT];
 static int carry[2];
@@ -22,10 +25,13 @@ static bool battle;
 static bool world;
 static bool heavy_field;
 bool bof_cinematic;
+bool bof_expand_scene, bof_unmasked, bof_cutscene;
+int bof_zoom_y = -1;
 bool bof_swirl;
+bool bof_scene_30;
 unsigned bof_economy;
 bool world_map(void) { return world; }
-bool prefer_native_rendering(void) { return world || heavy_field; }
+bool prefer_native_rendering(void) { return world || heavy_field || bof_scene_30; }
 static const Border borders[] = {{0,0}, {52,0}, {80,16}};
 Border border;
 
@@ -172,9 +178,32 @@ enum Transition follow_mode(uint8_t *ram) {
     bool scripted = (fou_lu || camp) && (flags & 0x48) == 0x48;
     if (fou_lu && field == TOMB && (flags & 0x40) && program == 2)
         scripted = true;
-    // The crater event is letterboxed throughout, including the dragon.
+    // The same scripted leader and camera flags occur on different maps.
+    // Require both flags on entry; keep the scripted walk through dialogue
+    // until the camera releases or control returns. Never latch across maps.
+    static bool camera_script;
+    bool field_engine = field_mode && read32(ram + ENGINE_SLOT) == 15;
+    camera_script = field_engine && program == 2 &&
+                    (flags & 0x40) && ((flags & 8) || (camera_script && last_field == field));
+    // Keep the new cadence during Fou-Lu's playable fields, including
+    // subsequent maps. Framing is independent of the timing option.
+    bool emperor = field_engine && (program == 1 || program == 2) &&
+                   ram[PARTY_SLOTS-data_shift] == FOU_LU;
+    bof_scene_30 = (camera_script || emperor) && setting(SCENE_FPS);
+    // The crater event uses framebuffer feedback through the dragon shot.
+    // Keep that event in its original viewport.
     bool event = mode == 4 && field != CRATER;
-    bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7;
+    // Keep the last shot on screen while the next field loads (e.g. the
+    // moon between Cliff and the tomb). Disc timing still applies here.
+    bool hold = mode == 1 && bof_cutscene && (flags & 0x40);
+    bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7 ||
+                 (hold && bof_expand_scene);
+    bof_cutscene = scripted || camera_script || hold || (mode == 4 && field == CRATER);
+    // Both opening sand flier maps use a finite sky backdrop. The ground
+    // ends short of the horizon outside the original viewport.
+    bool backdrop = field == SAND_FLIER_NIGHT || field == SAND_FLIER_DAY;
+    bool expand = scene && bof_cutscene && !backdrop && setting(CUTSCENE) == CUT_EXPANDED &&
+                  setting(VIEW) != ORIGINAL;
     bool track = setting(STEADY) && scene && !prefer_native_rendering();
     stamp += (track != bof_track || last_field != field) ? 5 : 1;
     if (stamp >= 16384 || stamp < 5) {
@@ -183,13 +212,14 @@ enum Transition follow_mode(uint8_t *ram) {
     }
     last_field = field;
     bof_track = track;
-    Border next = borders[scene && !scripted ? setting(VIEW) : ORIGINAL];
-    if (border.x != next.x || border.y != next.y) {
+    Border next = borders[scene && (!bof_cutscene || expand) ? setting(VIEW) : ORIGINAL];
+    if (border.x != next.x || border.y != next.y || bof_expand_scene != expand) {
 #if defined(__vita__) || defined(BOF_TEST_WORKER)
         extern void bof_wait_renderer(void);
         bof_wait_renderer();
 #endif
         border = next;
+        bof_expand_scene = expand;
     }
     return transition(mode,ram);
 }
@@ -206,6 +236,21 @@ bool letterboxed(const void *src, unsigned w, unsigned h, size_t pitch) {
         if (memcmp(center + y*pitch, center, 640*2) ||
             memcmp(center + (479-y)*pitch, center, 640*2)) return false;
     return true;
+}
+
+// Zoom normally crops equally above and below. A dialogue panel overlaps
+// the innermost four lines of a mask, so shift the crop to include it.
+int zoom_top(const void *src, unsigned w, unsigned h, size_t pitch) {
+    if (setting(CUTSCENE) != CUT_ZOOM || !bof_cutscene ||
+        !((w == 320 && h == 240) || (w == 640 && h == 480))) return -1;
+    const uint8_t *p = src;
+    unsigned scale = w/320, crop = (w*544+480)/960;
+    const uint8_t *upper = p + 18*scale*pitch;
+    const uint8_t *lower = p + 221*scale*pitch;
+    bool top = memcmp(upper,upper+2,(w-1)*2) != 0;
+    bool bottom = memcmp(lower,lower+2,(w-1)*2) != 0;
+    if (top != bottom) return top ? 16*scale : h - 16*scale - crop;
+    return (h-crop)/2;
 }
 
 // LAYER_SETUP copies the camera's two tile radii to scratchpad just
@@ -291,4 +336,10 @@ uint32_t bounds_instruction(uint32_t pc, uint32_t word) {
         break;
     }
     return word;
+}
+
+// Resident tile and model drawing routines, in US executable coordinates.
+bool scene_geometry(uint32_t pc) {
+    pc += code_shift;
+    return bof_scene_30 && pc >= 0x80143930u && pc < 0x80149f20u;
 }

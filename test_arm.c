@@ -152,7 +152,11 @@ static void video(const void *src, unsigned w, unsigned h, size_t pitch) {
         fflush(stdout);
     }
 }
-static size_t sound(const int16_t *d, size_t n) { return n; }
+static unsigned samples;
+static size_t sound(const int16_t *d, size_t n) {
+    samples += n;
+    return n;
+}
 static void poll(void) {}
 static int16_t input(unsigned p, unsigned d, unsigned i, unsigned id) {
     return p == 0 && d == RETRO_DEVICE_JOYPAD && frame%35 < 6 &&
@@ -207,8 +211,24 @@ int main(int argc, char **argv) {
             retro_run();
         }
         assert(started && pictures > 100 && ram[ENGINE_SLOT] == 15);
-        assert(border.x == 80 && border.y == 16);
+        assert(bof_cutscene && !bof_expand_scene && !border.x && !border.y);
         printf("ARM: first field reached, %u video frames\n",pictures);
+        // The sand flier uses the same script flags as the later camp.
+        // Repeatedly switch timing in a live core. The first interval
+        // after a change was scheduled at the preceding vblank.
+        for (int pass=0; pass<4; pass++) {
+            selection[SCENE_FPS] = pass & 1;
+            unsigned ticks = selection[SCENE_FPS] ? 60 : 50;
+            for (unsigned i=0; i<=ticks; i++,frame++) {
+                follow_mode(ram);
+                assert(bof_scene_30 == !!selection[SCENE_FPS]);
+                __atomic_store_n(&bof_economy,prefer_native_rendering(),__ATOMIC_RELAXED);
+                if (i==1) samples = 0;
+                retro_run();
+            }
+            assert(samples >= 44098 && samples <= 44102);
+        }
+        puts("ARM: PAL script timing changes kept 44.1 kHz audio");
         retro_unload_game();
         retro_deinit();
         return 0;

@@ -7,8 +7,9 @@
 Play *Breath of Fire IV* directly from the Vita home screen using your
 own European or US PlayStation disc dump. **The project will stay at 0.9
 until a full playthrough has been tested.** The European game normally
-draws 25 frames per second at full speed. You can select 30 or 60 FPS
-output with frame blending.
+draws 25 frames per second at full speed. The port targets 30 game FPS
+in scripted field scenes and while playing as Fou-Lu. You can also select
+30 or 60 FPS output with frame blending.
 
 ## Highlights
 
@@ -85,15 +86,29 @@ closed. `options.txt` stores the Vita settings separately.
 | Widescreen | 848 × 480 | 424 × 240, adds 52 units per side |
 | **Vita (default)** | **960 × 544** | **480 × 272**, adds 80 per side and 16 above and below |
 
-Expanded views draw additional scenery. The UI stays centered, and movies
-and letterboxed scenes retain their original framing. During the
+Expanded views draw additional scenery. The UI stays centered, and
+pre-rendered movies retain their original framing. During the
 battle transition, the renderer briefly zooms into the rotating image to
 cover the expanded view. The battlefield returns to your selected view.
 
+- **Cutscene display:** **Expanded** (default), Original or Zoom. Expanded
+  uses your selected display mode for supported in-engine scenes. In Vita
+  and Widescreen it draws scenery behind the cinematic bars and out to the
+  sides. The 4:3 view keeps the bars. Original keeps the game's framing in
+  all display modes. Zoom fills the screen by cropping the top and bottom,
+  shifting the crop for dialogue near either edge. It can cut off details.
+  This option is independent of scene speed.
+- **Scenes / Fou-Lu FPS:** Original or **30** (default). The 30 setting uses
+  60 video ticks per second and lets the game process more terrain and models
+  per tick. It applies to detected scripted field scenes and Fou-Lu’s
+  playable fields, including movement. Battles, world maps and menus use
+  the disc's timing. On PAL this can speed up movement, dialogue and
+  scripted events. Audio still plays at 44.1 kHz. Choose Original here
+  to restore disc timing if a sequence runs too fast or falls out of sync.
 - **Output FPS:** Original, 25, 30, or **60**. The higher settings blend
-  successive pictures when the source runs below the target. Game logic
-  and audio keep the disc's timing. Original displays each new picture
-  as it arrives and gives the quickest response.
+  successive pictures when the source runs below the target. Original
+  displays each new picture as it arrives and gives the quickest response.
+  This setting controls presentation independently of Scenes / Fou-Lu FPS.
 - **Reduce wobble** (on): restores half-pixel positions for textured
   polygons that match recent 3D projections.
 - **Anti-aliasing** (on): averages two offset, bilinearly filtered samples
@@ -113,9 +128,9 @@ dip briefly, and sounds can lag behind the picture as the queue fills.
 
 On the European disc, 50 emulated ticks usually produce 25 new gameplay
 pictures per second. **`25 GAME 60 OUT 100%` means full speed with blended
-output.** The camera pan during Fou-Lu’s introduction alternates between
-about 17 and 25 source pictures per second on the European disc. Check
-the speed percentage and audio gaps when diagnosing a slowdown there.
+output.** With original scene timing, the camera pan during Fou-Lu’s
+introduction alternates between about 17 and 25 source pictures per
+second. With the 30 setting, look for `30 GAME 60 OUT 100%`.
 Static screens can show `0 GAME` while emulation continues.
 Existing settings survive updates; newly added settings use their defaults.
 
@@ -138,6 +153,11 @@ on the victory screen, with totals capped at 9,999,999.
 - **Scenery at the edges:** some camera angles expose dark corners, missing
   geometry, or pop-in, especially in the desert. Try Widescreen or 4:3.
   If you see thin seams between tiles, try switching off Reduce wobble.
+- **Cutscenes:** Expanded keeps the original framing for the opening
+  sand flier scenes and the crater event with the dragon. These rely on
+  fixed backdrops or framebuffer effects. Unrecognized masks can still leave
+  bars. Some scenes, such as the campfire, intentionally fade to black
+  around the characters. The night sky uses reflected clouds at the edges.
 - **PS1 rendering artifacts:** the projection correction covers a subset of
   polygons. Some wobble and texture warping remain. World maps and the
   adaptive 1× view retain the original coordinate precision.
@@ -145,20 +165,25 @@ on the victory screen, with totals capped at 9,999,999.
   and add up to one source frame of visual delay. Choose Original to avoid
   blending. Anti-aliasing can soften sprites and dialogue text.
 - **Performance and audio:** the renderer reuses the original PlayStation
-  image for the center of the world map and the first sections of Cliff,
-  the tomb and the waterfall. This can soften scenery and text. The same fallback
-  applies during acceleration and when audio runs low. Occasional audio
-  gaps are possible. A rising `GAPS` count during
-  sustained play is useful for diagnosing stutter. Acceleration mutes
-  audio, skips some draws, and may fall short of the requested speed.
+  image for the center of the world map, 30 FPS scenes and the first
+  sections of Cliff, the tomb and the waterfall. In Vita mode, supported
+  cutscenes can render at 480 × 272 and scale to 960 × 544 on the Vita GPU.
+  This can soften scenery and text. The renderer also reuses the center
+  during acceleration and when audio runs low. Occasional audio gaps are
+  possible. A rising `GAPS` count during sustained play can help diagnose
+  stutter. Acceleration mutes audio, skips some draws, and may fall short
+  of the requested speed.
 - **Test coverage:** On a Vita with the European disc, the night tint
   covered the cinematic image and the blue battle spiral filled the display
-  at 960 × 544. During Fou-Lu’s introduction, samples showed 99–100% speed
-  and 59–60 output FPS with no increase in `GAPS`. At both 25% and 100%
-  encounter rates, the Cliff test reached the battle menu with `GAPS 0`.
+  at 960 × 544. With Expanded cutscenes, Scenes / Fou-Lu FPS at 30 and
+  Output FPS at 60, a hardware replay produced 840 game frames in 28.006
+  seconds during the tomb pan and flash, 990 in 32.999 seconds during
+  dialogue and the scripted walk, and 780 in 26.000 seconds of player
+  movement. `GAPS` stayed at zero from startup through walking.
+  At both 25% and 100% encounter rates, the Cliff test reached the battle
+  menu with `GAPS 0`.
   Scripted fights may start without an encounter countdown. Later areas,
-  reward balance and a
-  complete playthrough remain unverified.
+  reward balance and a complete playthrough remain unverified.
 
 When reporting a problem, include the app version, disc serial, area,
 display settings, steps to reproduce it, and any relevant counter readings.
