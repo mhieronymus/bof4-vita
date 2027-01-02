@@ -173,8 +173,8 @@ static void finish_video(unsigned tick_us) {
     if (!dest || (!direct && SDL_UpdateTexture(dest,NULL,src,pending.pitch))) return;
     history = output && dest == spare && bars == cinematic && crop_y == zoom_y &&
               transition == swirl && ((w >= 640 && h >= 480) ||
-                                      (bof_scene_30 && w == 320 && h == 240) ||
-                                      (bof_unmasked && w == 480 && h == 272));
+                                      (bof_fast_geometry && w == 320 && h == 240) ||
+                                      (w == 480 && h == 272));
     if (output && dest == spare) {
         spare = previous;
         previous = texture;

@@ -27,7 +27,7 @@ memory cards, and backups outside `build/`.**
 
 | Command | Requirements | Coverage |
 | --- | --- | --- |
-| `make test` | Host C compiler | Options migration, scene detection, dialogue-aware zoom, blend weights, projection tracking, audio buffering, region-specific gameplay hooks, and camera bounds |
+| `make test` | Host C compiler | Options migration, Sarai and Fou-Lu camera turns, scene detection, dialogue-aware zoom, blend weights, projection tracking, audio buffering, region-specific gameplay hooks, and camera bounds |
 | `make test-gpu` | x86-64 Linux, SSSE3, host C compiler, Git | Both framebuffer pages, three views, half-pixel edges, cinematic masks, beam and flash, fades, night tints, battle transition, and VRAM feedback |
 | `make test-arm` | VitaSDK, Zig 0.14.1, `qemu-arm` | NEON rendering, ARM recompiler calls, code invalidation, and initialization with reused memory |
 
@@ -54,6 +54,21 @@ audio gap counter keeps increasing after normal speed resumes.
 
 For the early European scenes, check these points with Detailed FPS on:
 
+- In Sarai's outdoor market, walk past the stalls, rotate the camera
+  through the available angles, enter the shop and return outside. Check
+  `GAME`, speed and `GAPS` separately. Normal PAL movement targets
+  `25 GAME 60 OUT 100%` with default settings. A drop in `GAME` at 100%
+  speed indicates fewer game pictures per emulated second. Falling speed
+  or a growing gap count indicates trouble keeping up on the device.
+  Repeat in 4:3 and Widescreen. Check the compass, both edges of the
+  viewport, and dialogue when the camera stops.
+  For a repeatable camera test on a local ARM replay, start outdoors
+  on map `1000`, section 0, tile (26,32), yaw `0200`, after the arrival
+  conversation. Hold R1 for eight ticks out of every 50 for 800 PAL ticks.
+  Count non-null video callbacks and the intervals between them. The
+  target is 400 pictures at two ticks each and 705,600 stereo sample
+  frames. In Vita view the scanout should stay at 480 × 272 throughout
+  mode 6 (camera turn) and mode 2 (walking).
 - Start the app fresh, load a Cliff save and walk near the bridges in
   the first section at 1× speed. Compare `GAPS` after loading, while
   scrolling, during the spiral and at the battle menu. It should

@@ -223,6 +223,19 @@ static void exercise(int view, int base) {
     if (view == 2) {
         assert(PIXEL(24,-9) == 0x7c00 && PIXEL(125,250) == 31);
         assert(PIXEL(125,-12) == 31);
+        // A regular town page must keep all 240 native lines, including
+        // the rows that an expanded cutscene replaces with scenery.
+        uint16_t *full = pixels;
+        bof_fast_geometry = true;
+        assert(vout_update(&gpu,0,base) && !bof_unmasked && !bof_swirl);
+        if (bof_economy) {
+            assert(out_w == 480 && out_h == 272);
+            for (int j=0; j<272; j++)
+                for (int i=0; i<480; i++)
+                    assert(pixels[j*1024+i] == full[j*2048+2*i]);
+        } else assert(out_w == 960 && out_h == 544);
+        bof_fast_geometry = false;
+        assert(vout_update(&gpu,0,base) && out_w == 960 && out_h == 544);
     }
     // Two adjacent subtractive outer-ring quads from the map's top right.
     uint32_t mask[] = {
@@ -291,10 +304,10 @@ static void exercise(int view, int base) {
     if (border.y && bof_economy) check_flash(base);
     check_cutscene(base);
     if (bof_economy && !border.x) {
-        bof_scene_30 = true;
+        bof_fast_geometry = true;
         assert(vout_update(&gpu,0,base));
         assert(out_w == 320 && out_h == 240 && pixels == gpu.vram + base*1024);
-        bof_scene_30 = false;
+        bof_fast_geometry = false;
         assert(vout_update(&gpu,0,base));
         assert(out_w == 640 && out_h == 480);
     }

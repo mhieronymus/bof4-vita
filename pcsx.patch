@@ -1,5 +1,5 @@
 diff --git a/frontend/libretro.c b/frontend/libretro.c
-index b5e9f53..1d4a43b 100644
+index b5e9f53..6014659 100644
 --- a/frontend/libretro.c
 +++ b/frontend/libretro.c
 @@ -21,6 +21,7 @@
@@ -66,9 +66,9 @@ index b5e9f53..1d4a43b 100644
  {
 +   // Only the resident tile/model blocks change. Cover both disc layouts
 +   // and keep the rest of the cache warm across script and map changes.
-+   static bool previous_scene;
-+   if (previous_scene != bof_scene_30) {
-+      previous_scene = bof_scene_30;
++   static bool previous_fast_geometry;
++   if (previous_fast_geometry != bof_fast_geometry) {
++      previous_fast_geometry = bof_fast_geometry;
 +      new_dynarec_invalidate_range(0x80141000u, 0x8014a000u);
 +   }
 +
@@ -173,7 +173,7 @@ index 6719602..dc1bab9 100644
            handler = need_flags ? gteRTPT_sf1lm0_neon : gteRTPT_sf1lm0_nf_neon;
  #elif defined(HAVE_ARMV5)
 diff --git a/libpcsxcore/new_dynarec/new_dynarec.c b/libpcsxcore/new_dynarec/new_dynarec.c
-index d5dfb73..21961f8 100644
+index d5dfb73..4040695 100644
 --- a/libpcsxcore/new_dynarec/new_dynarec.c
 +++ b/libpcsxcore/new_dynarec/new_dynarec.c
 @@ -42,6 +42,7 @@ static Jit g_jit;
@@ -285,7 +285,7 @@ index d5dfb73..21961f8 100644
    }
  
 -  cycle_multiplier_active = get_cycle_multiplier();
-+  // Give scripted tile and model passes more instructions per blank.
++  // Give dense tile and model passes more instructions per blank.
 +  // Leave the script, CD, audio and interrupt handlers at normal cost.
 +  cycle_multiplier_active = scene_geometry(st.start) ? 80 : get_cycle_multiplier();
  
@@ -975,7 +975,7 @@ index bcf670e..097a992 100644
            width = list_s16[4] & 0x3FF;
            height = list_s16[5] & 0x1FF;
 diff --git a/plugins/gpu_neon/psx_gpu_if.c b/plugins/gpu_neon/psx_gpu_if.c
-index a8e5e93..aab6803 100644
+index a8e5e93..781e6c7 100644
 --- a/plugins/gpu_neon/psx_gpu_if.c
 +++ b/plugins/gpu_neon/psx_gpu_if.c
 @@ -30,6 +30,11 @@ static int initialized;
@@ -990,7 +990,7 @@ index a8e5e93..aab6803 100644
  #include "psx_gpu/psx_gpu.c"
  #include "psx_gpu/psx_gpu_parse.c"
  
-@@ -52,7 +57,22 @@ int renderer_do_cmd_list(uint32_t *list, int count, uint32_t *ex_regs,
+@@ -52,7 +57,24 @@ int renderer_do_cmd_list(uint32_t *list, int count, uint32_t *ex_regs,
    return ret;
  }
  
@@ -999,22 +999,24 @@ index a8e5e93..aab6803 100644
 +
 +// Both adaptive passes already render at 1x. Assemble the visible center
 +// after scanout synchronization and let GXM do the final 2x scaling.
-+const void *bof_scene_surface(int y)
++const void *bof_native_surface(int y, int expanded_scene)
 +{
 +  if ((y != 0 && y != 256) ||
 +      !__atomic_load_n(&native_page[y >> 8], __ATOMIC_RELAXED) ||
-+      __atomic_load_n(&bars_page[y >> 8], __ATOMIC_RELAXED) != 3 ||
++      __atomic_load_n(&bars_page[y >> 8], __ATOMIC_RELAXED) != (expanded_scene ? 3 : 0) ||
 +      __atomic_load_n(&swirl_page[y >> 8], __ATOMIC_RELAXED))
 +    return NULL;
++  // Only masked scenes need the second pass under the dialogue bars.
++  int inset = expanded_scene ? 20 : 0;
 +  u16 *dst = margin[y >> 8][1];
-+  for (int i = 20; i < 220; i++)
++  for (int i = inset; i < 240 - inset; i++)
 +    memcpy(dst + (i+16)*1024 + 80, gpu.vram + (y+i)*1024, 320*sizeof(u16));
 +  return dst;
 +}
  
  static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
   int *vram_h)
-@@ -61,6 +81,31 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
+@@ -61,6 +83,31 @@ static void *get_enhancement_bufer(int *x, int *y, int *w, int *h,
    if (ret == NULL)
      return NULL;
  
@@ -1046,7 +1048,7 @@ index a8e5e93..aab6803 100644
    *x <<= egpu.enhancement_shift_x;
    *y <<= egpu.enhancement_shift_y;
    *w <<= egpu.enhancement_shift_x;
-@@ -81,7 +126,7 @@ static void map_enhancement_buffer(void)
+@@ -81,7 +128,7 @@ static void map_enhancement_buffer(void)
      gpu.get_enhancement_bufer = NULL;
    }
    else {
@@ -1055,7 +1057,7 @@ index a8e5e93..aab6803 100644
      gpu.get_enhancement_bufer = get_enhancement_bufer;
    }
  }
-@@ -102,7 +147,7 @@ int renderer_init(void)
+@@ -102,7 +149,7 @@ int renderer_init(void)
  void renderer_finish(void)
  {
    if (egpu.enhancement_buf_ptr != NULL) {
@@ -1120,7 +1122,7 @@ index b3c2c8a..bf437d9 100644
    return 0;
  }
 diff --git a/plugins/gpulib/vout_pl.c b/plugins/gpulib/vout_pl.c
-index feb6389..db479ab 100644
+index feb6389..90e6ecf 100644
 --- a/plugins/gpulib/vout_pl.c
 +++ b/plugins/gpulib/vout_pl.c
 @@ -11,10 +11,20 @@
@@ -1132,11 +1134,11 @@ index feb6389..db479ab 100644
  
  static const struct rearmed_cbs *cbs;
  
-+// Scripted scenes show the native VRAM page with no margins.
++// In 4:3, fast geometry uses the native VRAM page with no margins.
 +// Let GXM scale it once, skipping the 2x copy and 3/4 of the RGB conversion.
 +static int native_scene(const struct psx_gpu *gpu)
 +{
-+  return bof_scene_30 && !border.x && gpu->screen.hres == 320 &&
++  return bof_fast_geometry && !border.x && gpu->screen.hres == 320 &&
 +    gpu->screen.vres == 240 && gpu->screen.w == 320 && gpu->screen.h == 240 &&
 +    !gpu->screen.x && !gpu->screen.y;
 +}
@@ -1180,21 +1182,22 @@ index feb6389..db479ab 100644
    int bpp = (gpu->status & PSX_GPU_STATUS_RGB24) ? 24 : 16;
    uint8_t *vram = (uint8_t *)gpu->vram;
    int x = gpu->screen.x;
-@@ -93,8 +112,24 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
+@@ -93,8 +112,25 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
    if (w <= 0 || h <= 0)
      return 0;
  
 -  check_mode_change(gpu, 0);
 -  if (gpu->state.enhancement_active) {
-+  extern const void *bof_scene_surface(int y);
++  extern const void *bof_native_surface(int y, int expanded_scene);
 +  const void *surface = NULL;
-+  if (bof_expand_scene && border.y && bpp == 16 &&
++  if ((bof_expand_scene || (bof_fast_geometry && !bof_cutscene)) &&
++      border.y && bpp == 16 &&
 +      gpu->state.enhancement_active && gpu->state.enhancement_was_active &&
 +      !src_x && !x && !y && w == 320 && h == 240 &&
 +      gpu->screen.hres == 320 && gpu->screen.vres == 240)
-+    surface = bof_scene_surface(src_y);
++    surface = bof_native_surface(src_y, bof_expand_scene);
 +  check_mode_change(gpu, 0, surface != NULL);
-+  bof_unmasked = surface != NULL;
++  bof_unmasked = surface && bof_expand_scene;
 +  if (surface) {
 +    bof_swirl = false;
 +    cbs->pl_vout_flip(surface, 0, 0, 0, 0, 480, 272, gpu->state.dims_changed);
@@ -1207,7 +1210,7 @@ index feb6389..db479ab 100644
      if (!gpu->state.enhancement_was_active)
        return 0; // buffer not ready yet
      vram = gpu->get_enhancement_bufer(&src_x, &src_y, &w, &h, &vram_h);
-@@ -103,6 +138,14 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
+@@ -103,6 +139,14 @@ int vout_update(struct psx_gpu *gpu, int src_x, int src_y)
      x <<= gpu_enhancement_shift_x(gpu);
      y <<= gpu_enhancement_shift_y(gpu);
      src_x2 <<= gpu_enhancement_shift_x(gpu);
@@ -1222,7 +1225,7 @@ index feb6389..db479ab 100644
    }
  
    // gpu_unai skips drawing odd lines
-@@ -123,8 +166,8 @@ void vout_blank(struct psx_gpu *gpu)
+@@ -123,8 +167,8 @@ void vout_blank(struct psx_gpu *gpu)
    int w = gpu->screen.hres;
    int h = gpu->screen.vres;
  
@@ -1233,7 +1236,7 @@ index feb6389..db479ab 100644
      w <<= gpu_enhancement_shift_x(gpu);
      h <<= gpu_enhancement_shift_y(gpu);
    }
-@@ -137,7 +180,7 @@ long GPUopen(unsigned long *disp, char *cap, char *cfg)
+@@ -137,7 +181,7 @@ long GPUopen(unsigned long *disp, char *cap, char *cfg)
    gpu.frameskip.frame_ready = 1;
  
    cbs->pl_vout_open();

@@ -34,6 +34,7 @@ extern bool bof_swirl;
 extern unsigned bof_economy;
 extern bool bof_track;
 extern bool bof_scene_30;
+extern bool bof_fast_geometry;
 bool scene_geometry(uint32_t pc);
 void bof_project(int x, int y, unsigned fx, unsigned fy);
 bool bof_tag_polygon(uint32_t *cmd);
@@ -51,6 +52,7 @@ uint32_t bounds_instruction(uint32_t pc, uint32_t word);
 #define BTLEND_INIT     0x801cca50u
 #define GAME_MODE       0x114850
 #define FIELD_MAP       0x11c944
+#define SARAI           0x1000
 #define CRATER          0x040d
 #define SAND_FLIER_NIGHT 0x081e
 #define SAND_FLIER_DAY   0x0817

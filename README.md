@@ -134,6 +134,11 @@ second. With the 30 setting, look for `30 GAME 60 OUT 100%`.
 Static screens can show `0 GAME` while emulation continues.
 Existing settings survive updates; newly added settings use their defaults.
 
+Sarai's outdoor market gets extra time for tile and model drawing within
+each video tick. Walking there keeps the disc's clock, including 50 Hz on
+the European version. The **Scenes / Fou-Lu FPS** setting still controls
+scripted scenes independently.
+
 ## Gameplay options
 
 | Option | Choices | Default |
@@ -165,9 +170,10 @@ on the victory screen, with totals capped at 9,999,999.
   and add up to one source frame of visual delay. Choose Original to avoid
   blending. Anti-aliasing can soften sprites and dialogue text.
 - **Performance and audio:** the renderer reuses the original PlayStation
-  image for the center of the world map, 30 FPS scenes and the first
-  sections of Cliff, the tomb and the waterfall. In Vita mode, supported
-  cutscenes can render at 480 × 272 and scale to 960 × 544 on the Vita GPU.
+  image for the center of the world map, Sarai's market, 30 FPS scenes
+  and the first sections of Cliff, the tomb and the waterfall. In Vita
+  mode, the market, supported cutscenes and 30 FPS Fou-Lu fields can
+  render at 480 × 272 and scale to 960 × 544 on the Vita GPU.
   This can soften scenery and text. The renderer also reuses the center
   during acceleration and when audio runs low. Occasional audio gaps are
   possible. A rising `GAPS` count during sustained play can help diagnose

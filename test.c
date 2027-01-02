@@ -222,6 +222,12 @@ static void check_scene_fps(unsigned shift) {
     follow_mode(ram);
     assert(bof_scene_30 && border.x == 80 && border.y == 16);
     assert(!bof_cutscene && !bof_expand_scene);
+    *mode = 6;
+    *program = 3;
+    follow_mode(ram);
+    assert(bof_scene_30 && scene_geometry(site) && !bof_cutscene);
+    *mode = 2;
+    *program = 1;
     selection[CUTSCENE] = CUT_EXPANDED;
     assert(bounds_instruction(site,0x24420010)==0x24420060);
     selection[SCENE_FPS] = 0;
@@ -239,6 +245,52 @@ static void check_scene_fps(unsigned shift) {
     *party = *program = ram[ENGINE_SLOT] = 0;
     memset(map,0,4);
     follow_mode(ram);
+}
+
+static void check_sarai(unsigned shift) {
+    uint8_t *map = ram + FIELD_MAP - shift;
+    uint8_t *mode = ram + GAME_MODE - shift;
+    uint8_t *program = ram + FIELD_OBJ - shift + 4;
+    uint32_t site = shift ? 0x80141504 : 0x80143b84;
+    ram[ENGINE_SLOT] = 15;
+    map[0] = 0;
+    map[1] = 0x10;
+    *program = 1;
+    for (int view = ORIGINAL; view <= VITA_FULL; view++) {
+        selection[VIEW] = view;
+        for (int timing = 0; timing <= 1; timing++) {
+            selection[SCENE_FPS] = timing;
+            for (*mode = 2; *mode <= 6; *mode += 2) {
+                *program = *mode == 6 ? 3 : 1;
+                follow_mode(ram);
+                assert(scene_geometry(site) && !scene_geometry(ENCOUNTER_CHECK));
+                assert(!bof_scene_30 && !bof_cutscene && !bof_expand_scene);
+                assert(prefer_native_rendering() && !bof_track);
+                assert(border.x == (view == ORIGINAL ? 0 : view == WIDE ? 52 : 80));
+            }
+        }
+    }
+    for (int i = 0; i <= 7; i++) {
+        if (i == 2 || i == 4 || i == 6) continue;
+        *mode = i;
+        follow_mode(ram);
+        assert(!scene_geometry(site) && !prefer_native_rendering());
+    }
+    *mode = 2;
+    *program = 17;
+    follow_mode(ram);
+    assert(world_map() && !scene_geometry(site));
+    *program = 1;
+    ram[ENGINE_SLOT] = 0;
+    follow_mode(ram);
+    assert(!scene_geometry(site) && bof_track);
+    ram[ENGINE_SLOT] = 15;
+    map[0] = 1;
+    map[1] = 2; // tavern
+    follow_mode(ram);
+    assert(!scene_geometry(site) && bof_track);
+    ram[ENGINE_SLOT] = *program = 0;
+    memset(map,0,4);
 }
 
 static void check_scenes(unsigned shift) {
@@ -347,6 +399,7 @@ int main(void) {
     defaults();
     check_transitions(0);
     check_scene_fps(0);
+    check_sarai(0);
     check_scenes(0);
     check_zoom();
     check_output();
@@ -439,6 +492,7 @@ int main(void) {
     assert(select_disc("SLES03552"));
     check_transitions(0x2800);
     check_scene_fps(0x2800);
+    check_sarai(0x2800);
     check_scenes(0x2800);
     ram[0x112050] = 2;
     follow_mode(ram);

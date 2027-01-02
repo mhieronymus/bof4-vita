@@ -29,9 +29,10 @@ bool bof_expand_scene, bof_unmasked, bof_cutscene;
 int bof_zoom_y = -1;
 bool bof_swirl;
 bool bof_scene_30;
+bool bof_fast_geometry;
 unsigned bof_economy;
 bool world_map(void) { return world; }
-bool prefer_native_rendering(void) { return world || heavy_field || bof_scene_30; }
+bool prefer_native_rendering(void) { return world || heavy_field || bof_fast_geometry; }
 static const Border borders[] = {{0,0}, {52,0}, {80,16}};
 Border border;
 
@@ -168,8 +169,12 @@ enum Transition follow_mode(uint8_t *ram) {
     // The first Cliff section exhausts the audio buffer while scrolling
     // past the bridges. Keep the expanded margins and reuse the VRAM center.
     bool field_mode = mode == 2 || mode == 4;
+    // L1/R1 switches the field to mode 6 and the leader to program 3.
+    // Keep the rendering path stable through the entire turn.
+    bool turning = mode == 6;
     bool fou_lu = field_mode && !section && (field == TOMB || field == WATERFALL);
-    heavy_field = fou_lu || (field_mode && !section && field == CLIFF);
+    heavy_field = (field_mode || turning) && !section &&
+                  (field == CLIFF || field == TOMB || field == WATERFALL);
     // The camp pan and Fou-Lu's entrance stay letterboxed through field
     // mode (2) and dialogue (4). The tomb script drops flag 0x08 when
     // Fou-Lu starts walking, while 0x40 and the scripted walk remain.
@@ -182,21 +187,26 @@ enum Transition follow_mode(uint8_t *ram) {
     // Require both flags on entry; keep the scripted walk through dialogue
     // until the camera releases or control returns. Never latch across maps.
     static bool camera_script;
-    bool field_engine = field_mode && read32(ram + ENGINE_SLOT) == 15;
-    camera_script = field_engine && program == 2 &&
+    bool field_engine = (field_mode || turning) && read32(ram + ENGINE_SLOT) == 15;
+    camera_script = field_engine && !turning && program == 2 &&
                     (flags & 0x40) && ((flags & 8) || (camera_script && last_field == field));
     // Keep the new cadence during Fou-Lu's playable fields, including
     // subsequent maps. Framing is independent of the timing option.
-    bool emperor = field_engine && (program == 1 || program == 2) &&
+    bool emperor = field_engine && (turning ? program == 3 : program == 1 || program == 2) &&
                    ram[PARTY_SLOTS-data_shift] == FOU_LU;
     bof_scene_30 = (camera_script || emperor) && setting(SCENE_FPS);
+    // Sarai's outdoor market can miss the second vblank just drawing
+    // tiles and models. Give those blocks the scene budget independently
+    // of the video clock: ordinary PAL walking still uses 50 Hz.
+    bool sarai = field_engine && !world && field == SARAI && !section;
+    bof_fast_geometry = bof_scene_30 || sarai;
     // The crater event uses framebuffer feedback through the dragon shot.
     // Keep that event in its original viewport.
     bool event = mode == 4 && field != CRATER;
     // Keep the last shot on screen while the next field loads (e.g. the
     // moon between Cliff and the tomb). Disc timing still applies here.
     bool hold = mode == 1 && bof_cutscene && (flags & 0x40);
-    bool scene = mode == 2 || fading || event || battle || mode == 6 || mode == 7 ||
+    bool scene = mode == 2 || fading || event || battle || turning || mode == 7 ||
                  (hold && bof_expand_scene);
     bof_cutscene = scripted || camera_script || hold || (mode == 4 && field == CRATER);
     // Both opening sand flier maps use a finite sky backdrop. The ground
@@ -341,5 +351,5 @@ uint32_t bounds_instruction(uint32_t pc, uint32_t word) {
 // Resident tile and model drawing routines, in US executable coordinates.
 bool scene_geometry(uint32_t pc) {
     pc += code_shift;
-    return bof_scene_30 && pc >= 0x80143930u && pc < 0x80149f20u;
+    return bof_fast_geometry && pc >= 0x80143930u && pc < 0x80149f20u;
 }
